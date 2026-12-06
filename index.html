@@ -66,18 +66,6 @@ tailwind.config = { theme: { extend: {
   <div class="text-sm text-stone-500" id="bootMsg">Cargando…</div>
 </div>
 
-<!-- Login (solo con Firebase) -->
-<div id="login" class="hidden fixed inset-0 z-40 bg-gradient-to-br from-gata-300 via-gata-200 to-white flex items-center justify-center p-4">
-  <form id="loginForm" class="card w-full max-w-sm p-7 pt-0 mt-16 fade-in">
-    <div class="flex flex-col items-center text-center mb-6"><img src="" data-logo class="w-36 h-36 rounded-full bg-white shadow-lg -mt-16 mb-2 ring-4 ring-gata-300" alt="La Gata">
-      <div class="text-xs text-stone-500">Mini Market · Sistema de ventas</div></div>
-    <label class="lbl">Correo</label><input class="inp mb-3" type="email" id="lgEmail" required autocomplete="username">
-    <label class="lbl">Contraseña</label><input class="inp mb-4" type="password" id="lgPass" required autocomplete="current-password">
-    <div id="lgErr" class="text-sm text-red-600 mb-3 hidden"></div>
-    <button class="btn btn-d w-full py-3">Entrar</button>
-    <p class="text-[11px] text-stone-400 mt-4 text-center">Los usuarios se crean en Firebase › Authentication.</p>
-  </form>
-</div>
 
 <!-- App -->
 <div id="app" class="hidden min-h-screen">
@@ -86,7 +74,6 @@ tailwind.config = { theme: { extend: {
       <img src="" data-logo class="w-11 h-11 rounded-full bg-white ring-2 ring-white shadow" alt="La Gata">
       <div class="leading-tight mr-auto"><div class="font-extrabold text-tinta text-lg whitespace-nowrap" id="hdrNombre">La Gata</div><div class="text-[11px] text-tinta/70 -mt-0.5 hidden sm:block">Mini Market</div></div>
       <button id="tasaPill" onclick="App.modalTasa()" class="btn btn-sm bg-white/90 hover:bg-white text-tinta num"></button>
-      <button onclick="App.salir()" class="btn btn-sm bg-tinta/10 hover:bg-tinta/20 text-tinta hidden" id="userBtn"></button>
     </div>
   </header>
   <div class="flex">
@@ -105,22 +92,23 @@ tailwind.config = { theme: { extend: {
 
 <script type="module">
 /* =====================================================================
-   LA GATA · Sistema de víveres  —  un solo index.html para GitHub Pages
+   LA GATA · Mini Market  —  un solo index.html para GitHub Pages
    ---------------------------------------------------------------------
-   1) Crea un proyecto en https://console.firebase.google.com
-   2) Activa Firestore Database y Authentication (Correo/contraseña)
-   3) Crea los usuarios (cajeros/dueño) en Authentication › Users
-   4) Pega aquí la configuración web de tu app (Configuración del proyecto)
-      o pégala desde la pantalla Ajustes › Firebase.
-   5) Reglas de Firestore recomendadas (Firestore › Reglas):
-        rules_version = '2';
-        service cloud.firestore {
-          match /databases/{database}/documents {
-            match /{document=**} { allow read, write: if request.auth != null; }
-          }
-        }
-   Sin configuración el sistema trabaja en MODO LOCAL (datos guardados
-   solo en este navegador), ideal para probar.
+   Base de datos: Firebase Firestore (proyecto la-gata-16217). Sin inicio
+   de sesión: la página abre directo. Las acciones delicadas piden el
+   PIN de administrador (Ajustes).
+   Reglas de Firestore (Firestore Database › Reglas) — permiten leer y
+   guardar, pero NO borrar ventas, cierres, clientes ni movimientos:
+     rules_version = '2';
+     service cloud.firestore {
+       match /databases/{database}/documents {
+         match /{col}/{id} {
+           allow read, create, update: if col in ['productos', 'clientes', 'ventas', 'movimientos', 'entradas', 'salidas', 'cajas', 'cajamov', 'abonos', 'resumenes', 'config', 'tasas'];
+           allow delete: if col == 'productos';
+         }
+       }
+     }
+   Si FIREBASE_CONFIG es null, trabaja en MODO LOCAL (solo este navegador).
    ===================================================================== */
 const FIREBASE_CONFIG = {
   apiKey: "AIzaSyB9ObDHMABk3ki9AmLSTO-l3eLCXgSzZyw",
@@ -284,12 +272,11 @@ class FireDB {
   async init(cfg) {
     this.modo = 'firebase';
     const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
-    const [A, F, AU] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-firestore.js'), import(base + 'firebase-auth.js')]);
-    this.F = F; this.AU = AU;
+    const [A, F] = await Promise.all([import(base + 'firebase-app.js'), import(base + 'firebase-firestore.js')]);
+    this.F = F;
     this.app = A.initializeApp(cfg);
     try { this.db = F.initializeFirestore(this.app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
     catch { this.db = F.getFirestore(this.app); }
-    this.auth = AU.getAuth(this.app);
   }
   conv(v) {
     if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -330,7 +317,8 @@ class FireDB {
     } catch { return 'L' + String(Date.now()).slice(-7); } // sin conexión: número provisional
   }
 }
-function fbErr(e) { console.error(e); if (String(e?.code).includes('permission')) toast('Firebase negó el acceso. Revisa las reglas de Firestore y la sesión.', 'err'); else if (String(e?.code).includes('resource-exhausted')) toast('Se agotó la cuota diaria de Firebase.', 'err'); }
+let fbErrTs = 0;
+function fbErr(e) { console.error(e); if (Date.now() - fbErrTs < 15000) return; fbErrTs = Date.now(); if (String(e?.code).includes('permission')) toast('Firebase negó la operación. Revisa las reglas de Firestore.', 'err'); else if (String(e?.code).includes('resource-exhausted')) toast('Se agotó la cuota diaria de Firebase.', 'err'); }
 
 /* ============================== Estado ============================== */
 let DB;
@@ -354,27 +342,18 @@ async function boot() {
   if (cfg && cfg.projectId) {
     try {
       DB = new FireDB(); await DB.init(cfg);
-      DB.AU.onAuthStateChanged(DB.auth, u => {
-        $('#boot').classList.add('hidden');
-        if (u) { S.usuario = u.email; $('#login').classList.add('hidden'); iniciarApp(); }
-        else { detener(); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); }
-      });
-      $('#loginForm').onsubmit = async e => {
-        e.preventDefault(); $('#lgErr').classList.add('hidden');
-        try { await DB.AU.signInWithEmailAndPassword(DB.auth, $('#lgEmail').value.trim(), $('#lgPass').value); }
-        catch (er) { $('#lgErr').textContent = 'Correo o contraseña incorrectos.'; $('#lgErr').classList.remove('hidden'); }
-      };
+      S.usuario = localStorage.getItem('lagata_usuario') || 'Caja';
+      $('#boot').classList.add('hidden'); iniciarApp();
       return;
     } catch (e) { console.error(e); toast('No se pudo conectar con Firebase. Trabajando en modo local.', 'err'); }
   }
-  DB = new LocalDB(); S.usuario = 'Caja local';
+  DB = new LocalDB(); S.usuario = localStorage.getItem('lagata_usuario') || 'Caja';
   $('#boot').classList.add('hidden'); iniciarApp();
 }
 
 let appIniciada = false;
 function iniciarApp() {
   $('#app').classList.remove('hidden');
-  if (DB.modo === 'firebase') { $('#userBtn').innerHTML = ic('salir') + '<span class="hidden sm:inline">Salir</span>'; $('#userBtn').title = 'Cerrar sesión de ' + S.usuario; $('#userBtn').classList.remove('hidden'); }
   escucharBase(); escucharDia();
   if (!appIniciada) {
     appIniciada = true;
@@ -815,11 +794,13 @@ VIEWS.ajustes = {
           <label class="flex items-center gap-2 text-sm mb-2"><input type="checkbox" id="aSinSt" ${T.sinStock ? 'checked' : ''}> Dejar vender aunque el producto marque 0</label>
           <label class="flex items-center gap-2 text-sm"><input type="checkbox" id="aCProm" ${T.costoProm ? 'checked' : ''}> Al comprar, promediar el costo con el que ya había</label>
           <button class="btn btn-y mt-4" onclick="App.guardarReglas()">Guardar</button></div>
+        <div class="card p-5">${tituloSec('usuario', 'Quién atiende en este equipo')}<p class="text-xs text-stone-500 mb-3">Sale en la factura como «Atendió». Cada teléfono o computadora guarda su propio nombre.</p>
+          <div class="flex gap-2"><input class="inp" id="aUsr" value="${esc(S.usuario)}" placeholder="Ej: María"><button class="btn btn-d" onclick="App.guardarUsuario()">Guardar</button></div></div>
         <div class="card p-5">${tituloSec('escudo', 'Clave de administrador (PIN)')}<p class="text-xs text-stone-500 mb-3">Se pide para anular facturas, borrar productos, contar inventario, registrar salidas y reabrir la caja. ${T.pinHash ? '<b class="text-emerald-700">Clave activa.</b>' : '<b class="text-red-600">Sin clave.</b>'}</p>
           <div class="flex gap-2"><input type="password" inputmode="numeric" class="inp" id="aPin" placeholder="Nueva clave (4 a 8 números)"><button class="btn btn-d" onclick="App.guardarPin()">Guardar</button>${T.pinHash ? `<button class="btn btn-r" onclick="App.quitarPin()">Quitar</button>` : ''}</div></div>
       </div>
       <div class="card p-5">${tituloSec('datos', 'Base de datos')}
-        <p class="text-sm mb-3">${DB.modo === 'local' ? '<b class="text-amber-700">Modo local:</b> los datos se guardan solo en este navegador.' : `<b class="text-emerald-700">Conectado a Firebase</b> (proyecto <code>${esc(cfg?.projectId)}</code>). Sesión: ${esc(S.usuario)}.`}</p>
+        <p class="text-sm mb-3">${DB.modo === 'local' ? '<b class="text-amber-700">Modo local:</b> los datos se guardan solo en este navegador.' : `<b class="text-emerald-700">Conectado a Firebase</b> (proyecto <code>${esc(cfg?.projectId)}</code>). Todos los equipos ven la misma información.`}</p>
         ${FIREBASE_CONFIG ? '<p class="text-xs text-stone-500">La configuración está fija dentro del index.html.</p>' : `<label class="lbl">Configuración de Firebase (pega el bloque firebaseConfig)</label><textarea id="aFb" class="inp font-mono text-xs h-32" placeholder='{ apiKey: "...", authDomain: "...", projectId: "...", appId: "..." }'>${cfg ? esc(JSON.stringify(cfg, null, 1)) : ''}</textarea>
         <div class="flex gap-2 mt-2"><button class="btn btn-d" onclick="App.guardarFb()">Conectar con Firebase</button>${cfg ? `<button class="btn btn-w" onclick="App.quitarFb()">Volver a modo local</button>` : ''}</div>`}
       </div>
@@ -891,7 +872,6 @@ const App = window.App = {
     const items = NAV.flatMap(g => g[1]).filter(x => !NAV_MOVIL.includes(x[0]));
     openModal(`${mHead('Más opciones')}<div class="p-4 grid grid-cols-2 gap-2">${items.map(([id, i, t]) => `<a href="#${id}" onclick="App.closeModal()" class="rounded-2xl border p-4 flex flex-col items-center gap-2 font-semibold text-sm ${navActivo(id) ? 'bg-gata-400 border-gata-500' : 'border-stone-200'}">${ic(i, 'w-6 h-6')}${t}</a>`).join('')}</div>`, 'sm:max-w-sm');
   },
-  async salir() { if (DB.modo !== 'firebase') return; if (await confirmar('¿Cerrar la sesión de ' + esc(S.usuario) + '?', 'Cerrar sesión')) await DB.AU.signOut(DB.auth); },
 
   /* ---- POS ---- */
   posBuscar: debounce(v => { S.busq = v; VIEWS.vender.after(); }, 120),
@@ -1315,6 +1295,7 @@ const App = window.App = {
     if (!Object.values(metodos).some(Boolean)) return toast('Deja al menos un método activo', 'err');
     await DB.commit([{ op: 'merge', c: 'config', id: 'tienda', data: { metodos, sinStock: $('#aSinSt').checked, costoProm: $('#aCProm').checked } }]); toast('Reglas guardadas', 'ok');
   },
+  guardarUsuario() { const n = $('#aUsr').value.trim() || 'Caja'; localStorage.setItem('lagata_usuario', n); S.usuario = n; toast('Ahora atiende: ' + n, 'ok'); },
   async guardarPin() {
     const p = $('#aPin').value.trim(); if (!/^\d{4,8}$/.test(p)) return toast('El PIN debe tener de 4 a 8 dígitos', 'err');
     if (S.tienda.pinHash && !(await pedirPin('cambiar el PIN'))) return;
