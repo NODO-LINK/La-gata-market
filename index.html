@@ -26,6 +26,7 @@ tailwind.config = { theme: { extend: {
   .btn-y { background:#FACC15; color:#1C1917; } .btn-y:hover { background:#EAB308; }
   .btn-d { background:#1C1917; color:#FEF08A; } .btn-d:hover { background:#292524; }
   .btn-w { background:#fff; color:#1C1917; border:1px solid #E7E2C8; } .btn-w:hover { background:#FFFBEB; }
+  .btn-wa { background:#16A34A; color:#fff; } .btn-wa:hover { background:#15803D; }
   .btn-r { background:#fff; color:#B91C1C; border:1px solid #FECACA; } .btn-r:hover { background:#FEF2F2; }
   .btn-sm { padding:.35rem .65rem; font-size:.8rem; border-radius:10px; }
   .btn:disabled { opacity:.45; pointer-events:none; }
@@ -855,9 +856,18 @@ async function imprimirHTML(html, formato) {
   }
   setTimeout(() => window.print(), 80);
 }
+// Número venezolano a formato internacional para wa.me: 0414-1234567 → 584141234567
+function telWA(t) {
+  let d = String(t || '').replace(/\D/g, '');
+  if (d.startsWith('00')) d = d.slice(2);
+  if (d.length === 11 && d.startsWith('0')) d = '58' + d.slice(1);
+  else if (d.length === 10 && /^[24]/.test(d)) d = '58' + d;
+  return d.length >= 11 ? d : '';
+}
+const telBonito = d => d.startsWith('58') && d.length === 12 ? `0${d.slice(2, 5)}-${d.slice(5)}` : '+' + d;
 function textoWA(v) {
   const T = S.tienda;
-  return `*${T.nombre}*\nFactura N° ${nFact(v)} · ${fFechaHora(v.ts)}\n\n${v.items.map(i => `• ${fQ(i.cant)} x ${i.nombre} — $${fN(i.cant * i.precio)}`).join('\n')}\n\n${v.descuento ? `Descuento: -$${fN(v.descuento)}\n` : ''}*TOTAL: $${fN(v.total)}*\n*TOTAL: Bs ${fN(v.totalBs)}* (tasa ${fN(v.tasa)})\n\nPago: ${v.pagos.map(p => `${MET[p.metodo]?.nombre} ${fM(p.monto, p.moneda)}`).join(' + ')}${v.vuelto?.monto > 0 ? `\nVuelto: ${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}` : ''}\n\n${T.pie}`;
+  return `*${T.nombre}*\nFactura N° ${nFact(v)} · ${fFechaHora(v.ts)}${v.cliente?.nombre && v.cliente.nombre !== 'Consumidor final' ? `\nCliente: ${v.cliente.nombre}${v.cliente.doc ? ' · ' + v.cliente.doc : ''}` : ''}\n\n${v.items.map(i => `• ${fQ(i.cant)} x ${i.nombre} — $${fN(i.cant * i.precio)}`).join('\n')}\n\n${v.descuento ? `Descuento: -$${fN(v.descuento)}\n` : ''}*TOTAL: $${fN(v.total)}*\n*TOTAL: Bs ${fN(v.totalBs)}* (tasa ${fN(v.tasa)})\n\nPago: ${v.pagos.map(p => `${MET[p.metodo]?.nombre} ${fM(p.monto, p.moneda)}`).join(' + ')}${v.vuelto?.monto > 0 ? `\nVuelto: ${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}` : ''}\n\n${T.pie}`;
 }
 
 /* ============================ Acciones ============================ */
@@ -926,7 +936,7 @@ const App = window.App = {
   },
   setDesc(v) { S.desc = Math.max(0, parseNum(v)); VIEWS.vender.cart(); },
   setDescTipo(v) { S.descTipo = v; VIEWS.vender.cart(); },
-  setCliente(id) { S.cliente = id; closeModal(); if (S.view === 'vender') VIEWS.vender.cart(); if (S.volverCobro) { S.volverCobro = false; App.cobrar(true); } },
+  setCliente(id) { S.cliente = id; if (S.cobro) { const c = id ? cliente(id) : null; S.cobro.cli = { nombre: c?.nombre || '', doc: c?.doc || '', tel: c?.tel || '' }; } closeModal(); if (S.view === 'vender') VIEWS.vender.cart(); if (S.volverCobro) { S.volverCobro = false; App.cobrar(true); } },
   elegirCliente(desdeCobro) { S.volverCobro = !!desdeCobro;
     openModal(`${mHead('¿Quién compra?', 'Elige el cliente de la lista o regístralo')}<div class="p-5"><input class="inp mb-3" placeholder="Buscar por nombre o cédula" autofocus oninput="App._filtCli(this.value)"><div id="cliLista" class="max-h-72 overflow-y-auto scroll-thin space-y-1"></div><button class="btn btn-w w-full mt-3" onclick="App.editarCliente(null,true)">${ic('mas')}Cliente nuevo</button></div>`, 'sm:max-w-md');
     App._filtCli('');
@@ -938,11 +948,17 @@ const App = window.App = {
     if (!tasaV()) { toast('Primero fija la tasa del día', 'err'); return App.modalTasa(); }
     const T = totalesCarrito(), t = tasaV(); if (!keep || !S.cobro) S.cobro = { lineas: [], vueltoMet: 'efectivo_bs' };
     const cl = S.cliente ? cliente(S.cliente) : null;
+    if (!S.cobro.cli) S.cobro.cli = { nombre: cl?.nombre || '', doc: cl?.doc || '', tel: cl?.tel || '' };
+    const cd = S.cobro.cli;
     openModal(`${mHead(S.editando ? 'Cobrar factura editada' : 'Cobrar', (S.editando ? 'Reemplaza a la N° ' + esc(S.editando.numeroTxt) + ' · ' : '') + (cl ? 'Cliente: ' + esc(cl.nombre) : 'Sin cliente'))}<div class="p-5">
       <div class="grid grid-cols-2 gap-3 mb-5"><div class="rounded-2xl bg-gata-400 p-4"><div class="text-xs font-bold uppercase text-tinta/70">Total en $</div><div class="text-3xl font-extrabold num">${fUSD(T.total)}</div></div><div class="rounded-2xl bg-tinta text-gata-200 p-4"><div class="text-xs font-bold uppercase opacity-70">Total en Bs</div><div class="text-3xl font-extrabold num">${fN(T.totalBs)}</div><div class="text-[11px] opacity-70 num">tasa ${fN(t)}</div></div></div>
       <div class="font-bold text-sm mb-1">¿Cómo paga el cliente?</div><div class="text-xs text-stone-500 mb-2">Si paga con dos formas (por ejemplo dólares y pago móvil), toca las dos.</div>
       <div class="grid grid-cols-3 sm:grid-cols-4 gap-2 mb-4">${metodosOn().map(m => `<button class="rounded-xl border-2 p-2.5 flex flex-col items-center gap-1 text-center transition ${S.cobro.lineas.some(l => l.metodo === m.id) ? 'border-gata-500 bg-gata-100' : 'border-stone-200 hover:border-gata-300 bg-white'}" onclick="App.addPago('${m.id}')">${ic(m.ic, 'w-6 h-6')}<span class="text-xs font-semibold leading-tight">${m.nombre}</span><span class="text-[10px] text-stone-500">${m.mon === 'USD' ? 'en dólares' : 'en bolívares'}</span></button>`).join('')}</div>
       <div id="lineas" class="space-y-2"></div>
+      <div class="mt-4 rounded-xl border border-stone-200 bg-stone-50/60 p-3"><div class="font-bold text-sm mb-2 flex items-center gap-2">${ic('usuario')}Datos del cliente para la factura <span class="text-xs font-normal text-stone-500">(opcional)</span></div>
+        <div class="grid sm:grid-cols-3 gap-2"><input class="inp" placeholder="Nombre" value="${esc(cd.nombre)}" oninput="S.cobro.cli.nombre=this.value"><input class="inp" placeholder="Cédula / RIF" value="${esc(cd.doc)}" oninput="S.cobro.cli.doc=this.value">
+        <input class="inp num" id="cobTel" placeholder="WhatsApp: 0414-0000000" inputmode="tel" value="${esc(cd.tel)}" oninput="S.cobro.cli.tel=this.value"></div>
+        <div class="text-[11px] text-stone-500 mt-1.5">Si pones su WhatsApp, al terminar le envías la factura a ese número con un toque.</div></div>
       <div id="cobroRes" class="mt-4"></div>
       <div class="flex gap-2 mt-5"><button class="btn btn-w flex-1" onclick="App.closeModal()">Volver</button><button class="btn btn-y flex-[2] !py-3 !text-base" id="btnConf" onclick="App.confirmarVenta()">${ic('ok', 'w-5 h-5')}Confirmar venta</button></div></div>`, 'sm:max-w-xl');
     if (S.cobro.pendiente && S.cliente) { const p = S.cobro.pendiente; S.cobro.pendiente = null; return App.addPago(p); }
@@ -998,12 +1014,16 @@ const App = window.App = {
       if (fiado && clx?.limite > 0 && (clx.deuda || 0) + fiado > clx.limite + 0.01) throw new Error(`Supera el límite de crédito de ${clx.nombre} (${fUSD(clx.limite)}; debe ${fUSD(clx.deuda || 0)})`);
       let vuelto = null; if (dif > tol) { const vm = S.cobro.vueltoMet; vuelto = { metodo: vm, monto: MET[vm].mon === 'USD' ? r2(dif / t) : r2(dif) }; }
       const cl = S.cliente ? cliente(S.cliente) : null;
+      const cd = S.cobro.cli || {}; const cNom = (cd.nombre || '').trim(), cDoc = (cd.doc || '').trim().toUpperCase(), cTel = (cd.tel || '').trim();
+      if (cTel && !telWA(cTel)) throw new Error('El número de WhatsApp no parece válido. Ejemplo: 0414-1234567');
+      const datosCli = cl ? { id: cl.id, nombre: cl.nombre, doc: cDoc || cl.doc || '', tel: cTel || cl.tel || '' } : (cNom || cDoc || cTel ? { nombre: cNom || 'Consumidor final', doc: cDoc, tel: cTel } : null);
       const numero = await DB.nextNumber('factura');
       const id = DB.newId('ventas'), ts = Date.now(), dia = S.dia;
       const ed = S.editando ? await App.buscarVenta(S.editando.id) : null;
       if (S.editando && (!ed || ed.estado === 'anulada')) throw new Error('La factura que estabas editando ya fue anulada. Cancela la edición.');
-      const venta = { numero, ts, dia, ...(ed ? { reemplazaA: ed.numero } : {}), items: T.items.map(i => ({ id: i.id, nombre: i.p.nombre, cant: i.cant, precio: i.p.precio, costo: i.p.costo || 0 })), subtotal: T.sub, descuento: T.desc, total: T.total, tasa: t, totalBs: T.totalBs, costoTotal: T.costo, pagos, vuelto, cliente: cl ? { id: cl.id, nombre: cl.nombre, doc: cl.doc || '', tel: cl.tel || '' } : null, estado: 'ok', usuario: S.usuario };
-      const ops = [...(ed ? opsAnulacion(ed, 'Editada: reemplazada por la factura N° ' + (typeof numero === 'number' ? pad(numero) : numero), ts, { reemplazadaPor: numero }) : []), { op: 'set', c: 'ventas', id, data: venta }];
+      const venta = { numero, ts, dia, ...(ed ? { reemplazaA: ed.numero } : {}), items: T.items.map(i => ({ id: i.id, nombre: i.p.nombre, cant: i.cant, precio: i.p.precio, costo: i.p.costo || 0 })), subtotal: T.sub, descuento: T.desc, total: T.total, tasa: t, totalBs: T.totalBs, costoTotal: T.costo, pagos, vuelto, cliente: datosCli, estado: 'ok', usuario: S.usuario };
+      const extraCli = cl && cTel && !cl.tel ? [{ op: 'update', c: 'clientes', id: cl.id, data: { tel: cTel } }] : [];
+      const ops = [...extraCli, ...(ed ? opsAnulacion(ed, 'Editada: reemplazada por la factura N° ' + (typeof numero === 'number' ? pad(numero) : numero), ts, { reemplazadaPor: numero }) : []), { op: 'set', c: 'ventas', id, data: venta }];
       if (!S.caja) ops.push({ op: 'set', c: 'cajas', id: dia, data: { dia, estado: 'abierta', apertura: { usd: 0, bs: 0, ts, usuario: S.usuario, auto: true } } });
       for (const it of venta.items) {
         ops.push({ op: 'update', c: 'productos', id: it.id, data: { stock: INC(-it.cant) } });
@@ -1022,19 +1042,32 @@ const App = window.App = {
     } catch (e) { console.error(e); toast(e.message || 'Error guardando la venta', 'err'); if (btn) { btn.disabled = false; btn.innerHTML = ic('ok', 'w-5 h-5') + 'Confirmar venta'; } }
   },
   mostrarFactura(v, nueva) {
-    const tel = (v.cliente?.tel || '').replace(/\D/g, '').replace(/^0/, '58');
+    const tel = telWA(v.cliente?.tel);
     openModal(`${mHead(nueva ? 'Venta registrada' : 'Factura N° ' + esc(nFact(v)), fFechaHora(v.ts))}<div class="p-5">
       ${nueva && v.vuelto?.monto > 0 ? `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 mb-4 text-center"><div class="text-xs font-bold uppercase text-emerald-700">Vuelto a entregar</div><div class="text-3xl font-extrabold num text-emerald-800">${fM(v.vuelto.monto, MET[v.vuelto.metodo].mon)}</div><div class="text-xs text-emerald-700">${MET[v.vuelto.metodo].nombre}</div></div>` : ''}
       <div class="rounded-xl border border-dashed border-stone-300 p-4 bg-stone-50/50 ${v.estado === 'anulada' ? 'opacity-60' : ''}">${htmlFactura(v)}</div>
       ${v.estado === 'anulada' ? `<div class="mt-3 text-sm text-red-600">Anulada ${v.anuladaTs ? fFechaHora(v.anuladaTs) : ''} por ${esc((v.anuladaPor || '').split('@')[0])} — ${esc(v.motivoAnul || '')}</div>` : ''}${v.reemplazaA ? `<div class="mt-3 text-sm text-stone-600">Esta factura corrige a la N° ${esc(typeof v.reemplazaA === 'number' ? pad(v.reemplazaA) : v.reemplazaA)}.</div>` : ''}
-      <div class="grid grid-cols-2 sm:grid-cols-${nueva ? 3 : 4} gap-2 mt-4">
+      <div class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+        ${tel ? `<div class="text-sm mb-2">Enviar la factura al WhatsApp del cliente: <b class="num">${telBonito(tel)}</b></div>` : `<label class="text-sm font-semibold mb-1.5 block">WhatsApp del cliente para enviarle la factura</label><input class="inp num mb-2" id="waTel" placeholder="0414-0000000" inputmode="tel">`}
+        <button class="btn btn-wa w-full !py-3" onclick="App.enviarWA('${v.id}')">${ic('mensaje', 'w-5 h-5')}Enviar factura por WhatsApp</button></div>
+      <div class="grid grid-cols-2 sm:grid-cols-${nueva ? 2 : 3} gap-2 mt-2">
         <button class="btn btn-y" onclick="App.imprimirVenta('${v.id}')">${ic('imprimir')}Imprimir</button>
-        <a class="btn btn-w" target="_blank" href="https://wa.me/${tel}?text=${encodeURIComponent(textoWA(v))}">${ic('mensaje')}WhatsApp</a>
-        ${nueva ? `<button class="btn btn-d col-span-2 sm:col-span-1" onclick="App.closeModal()" autofocus>${ic('carrito')}Nueva venta</button>` : `${v.estado !== 'anulada' && v.dia === S.dia && !cajaCerrada() ? `<button class="btn btn-w" onclick="App.editarVenta('${v.id}')">${ic('editar')}Editar</button>` : ''}${v.estado !== 'anulada' ? `<button class="btn btn-r" onclick="App.anular('${v.id}')">Anular</button>` : ''}`}
+        ${nueva ? `<button class="btn btn-d" onclick="App.closeModal()" autofocus>${ic('carrito')}Nueva venta</button>` : `${v.estado !== 'anulada' && v.dia === S.dia && !cajaCerrada() ? `<button class="btn btn-w" onclick="App.editarVenta('${v.id}')">${ic('editar')}Editar</button>` : ''}${v.estado !== 'anulada' ? `<button class="btn btn-r" onclick="App.anular('${v.id}')">Anular</button>` : ''}`}
       </div></div>`, 'sm:max-w-md');
     App._ultima = v;
   },
   async buscarVenta(id) { return S.ventasHoy.find(v => v.id === id) || (S.ventasOtra || []).find(v => v.id === id) || (App._ultima?.id === id ? App._ultima : null) || await DB.getDoc('ventas', id); },
+  async enviarWA(id) {
+    const v = await App.buscarVenta(id); if (!v) return;
+    const escrito = $('#waTel')?.value.trim();
+    const n = telWA(escrito || v.cliente?.tel);
+    if (!n) { toast('Escribe el número de WhatsApp del cliente (ej: 0414-1234567)', 'err'); $('#waTel')?.focus(); return; }
+    window.open(`https://wa.me/${n}?text=${encodeURIComponent(textoWA(v))}`, '_blank');
+    if (escrito) { // guardar el número en la factura para la próxima vez
+      const c = { ...(v.cliente || { nombre: 'Consumidor final', doc: '' }), tel: escrito }; v.cliente = c;
+      try { await DB.commit([{ op: 'update', c: 'ventas', id: v.id, data: { cliente: c } }]); } catch {}
+    }
+  },
   async verVenta(id) { const v = await App.buscarVenta(id); if (v) App.mostrarFactura(v); },
   async imprimirVenta(id) { const v = await App.buscarVenta(id); if (v) imprimirHTML(htmlFactura(v, true)); },
   async anular(id) {
