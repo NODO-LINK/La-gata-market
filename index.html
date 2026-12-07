@@ -790,6 +790,7 @@ VIEWS.ajustes = {
           <div class="sm:col-span-2"><label class="lbl">Dirección</label><input class="inp" id="aDir" value="${esc(T.direccion)}"></div>
           <div class="sm:col-span-2"><label class="lbl">Mensaje al pie de la factura</label><input class="inp" id="aPie" value="${esc(T.pie)}"></div>
           <div><label class="lbl">Tamaño de la factura</label><select class="inp" id="aTk">${[[58, 'Ticket 58 mm'], [80, 'Ticket 80 mm'], ['carta', 'Hoja carta / A4']].map(([v, l]) => `<option value="${v}" ${String(T.ticket) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+          <div class="sm:col-span-2 flex flex-wrap items-center gap-2 rounded-xl bg-gata-50 border border-gata-200 p-3 text-xs text-stone-600"><button class="btn btn-sm btn-d" onclick="App.ticketPrueba()">${ic('imprimir', 'w-3.5 h-3.5')}Imprimir ticket de prueba</button><span>Imprime un bloque negro y letras grandes para revisar la impresora.</span></div>
           <label class="flex items-center gap-2 text-sm sm:mt-5"><input type="checkbox" id="aLogo" ${T.logoFactura !== false ? 'checked' : ''}> Imprimir el logo en la factura</label>
         </div>
         <div class="mt-5">${tituloSec('telefono', 'Pago móvil del negocio (sale en la factura)')}</div>
@@ -1321,6 +1322,10 @@ const App = window.App = {
     const metodos = {}; document.querySelectorAll('.aMet').forEach(i => metodos[i.dataset.id] = i.checked);
     if (!Object.values(metodos).some(Boolean)) return toast('Deja al menos un método activo', 'err');
     await DB.commit([{ op: 'merge', c: 'config', id: 'tienda', data: { metodos, sinStock: $('#aSinSt').checked, costoProm: $('#aCProm').checked } }]); toast('Reglas guardadas', 'ok');
+  },
+  ticketPrueba() {
+    const f = $('#aTk')?.value || S.tienda.ticket;
+    imprimirHTML(`<div style="text-align:center"><div style="font-size:26px;font-weight:900">PRUEBA</div><div style="background:#000;height:16mm;margin:3mm 0"></div><div style="font-size:16px">Si ves el bloque negro y estas letras, la impresora funciona.</div><div class="tk-line"></div><div style="font-size:13px">Formato: ${esc(String(f))} mm · ${fFechaHora(Date.now())}</div></div>`, f);
   },
   guardarUsuario() { const n = $('#aUsr').value.trim() || 'Caja'; localStorage.setItem('lagata_usuario', n); S.usuario = n; toast('Ahora atiende: ' + n, 'ok'); },
   async guardarPin() {
