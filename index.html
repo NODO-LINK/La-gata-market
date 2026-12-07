@@ -131,6 +131,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const r2 = n => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const r3 = n => Math.round((Number(n) + Number.EPSILON) * 1000) / 1000;
+const r6 = n => Math.round(Number(n) * 1e6) / 1e6; // precios en $ con 6 decimales: así un precio en Bs se mantiene exacto
 const nf2 = new Intl.NumberFormat('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf3 = new Intl.NumberFormat('es-VE', { maximumFractionDigits: 3 });
 const fUSD = n => '$ ' + nf2.format(Number(n) || 0);
@@ -550,9 +551,9 @@ const disponible = id => (prod(id)?.stock || 0) + (S.editando?.cants[id] || 0);
 /* ------------------------------ Vender ------------------------------ */
 function totalesCarrito() {
   const t = tasaV(); let sub = 0, costo = 0;
-  const items = S.cart.map(c => { const p0 = prod(c.id) || c.snap; const p = c.precio != null ? { ...p0, precio: c.precio } : p0; const tot = r2(c.cant * p.precio); sub += tot; costo += c.cant * (p.costo || 0); return { ...c, p, tot }; });
-  sub = r2(sub); const d = S.descTipo === '%' ? r2(sub * Math.min(100, S.desc) / 100) : Math.min(sub, r2(S.desc));
-  const total = r2(Math.max(0, sub - d)); return { items, sub, desc: d, total, totalBs: r2(total * t), costo: r2(costo) };
+  const items = S.cart.map(c => { const p0 = prod(c.id) || c.snap; const p = c.precio != null ? { ...p0, precio: c.precio } : p0; const tot = c.cant * p.precio; sub += tot; costo += c.cant * (p.costo || 0); return { ...c, p, tot }; });
+  const subR = r2(sub); const d = S.descTipo === '%' ? r2(subR * Math.min(100, S.desc) / 100) : Math.min(subR, r2(S.desc));
+  const exacto = Math.max(0, sub - d); return { items, sub: subR, desc: d, total: r2(exacto), totalBs: r2(exacto * t), costo: r2(costo) };
 }
 const numPaso = (n, t) => `<div class="flex items-center gap-2 mb-2.5"><span class="w-6 h-6 rounded-full bg-tinta text-gata-300 text-xs font-bold flex items-center justify-center">${n}</span><span class="font-bold">${t}</span></div>`;
 VIEWS.vender = {
@@ -1047,19 +1048,27 @@ const App = window.App = {
       <div class="col-span-2"><label class="lbl">Nombre *</label><input class="inp" name="nombre" value="${esc(p.nombre)}" required autofocus></div>
       <div class="col-span-2"><label class="lbl">Categoría</label><input class="inp" name="categoria" list="dlCats" value="${esc(p.categoria)}" placeholder="Víveres, Charcutería…"><datalist id="dlCats">${['Víveres', 'Charcutería', 'Bebidas', 'Limpieza', 'Higiene personal', 'Chucherías', 'Frutas y verduras', 'Carnes', 'Lácteos', 'Panadería', 'Otros', ...cats].filter((x, i, a) => a.indexOf(x) === i).map(c => `<option>${esc(c)}</option>`).join('')}</datalist></div>
       <div><label class="lbl">Costo $</label><input class="inp num" name="costo" id="pfC" inputmode="decimal" value="${p.costo !== '' ? fN(p.costo) : ''}"></div>
-      <div><label class="lbl">% Ganancia</label><input class="inp num" id="pfM" inputmode="decimal" placeholder="30" value="${p.costo && p.precio ? ((p.precio / p.costo - 1) * 100).toFixed(1) : ''}"></div>
+      <div><label class="lbl">Costo en Bs</label><input class="inp num" id="pfCB" inputmode="decimal" value="${p.costo !== '' && t ? fN(p.costo * t) : ''}" ${t ? '' : 'disabled'}></div>
+      <div class="col-span-2"><label class="lbl">% Ganancia</label><input class="inp num" id="pfM" inputmode="decimal" placeholder="30" value="${p.costo && p.precio ? ((p.precio / p.costo - 1) * 100).toFixed(1) : ''}"></div>
       <div><label class="lbl">Precio venta $ *</label><input class="inp num font-bold" name="precio" id="pfP" inputmode="decimal" value="${p.precio !== '' ? fN(p.precio) : ''}" required></div>
       <div><label class="lbl">Precio en Bs (tasa ${fN(t)})</label><input class="inp num" id="pfB" inputmode="decimal" value="${p.precio !== '' && t ? fN(p.precio * t) : ''}" ${t ? '' : 'disabled'}></div>
       ${id ? '' : `<div class="col-span-2"><label class="lbl">Stock inicial</label><input class="inp num" name="stock" inputmode="decimal" value="" placeholder="0"></div>`}
       ${id ? `<label class="col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" name="activo" ${p.activo !== false ? 'checked' : ''}> Producto activo (visible en ventas)</label>` : ''}
     </div><div class="flex justify-between gap-2 mt-5">${id ? `<button type="button" class="btn btn-r" onclick="App.borrarProd('${id}')">Eliminar</button>` : '<span></span>'}<div class="flex gap-2"><button type="button" class="btn btn-w" onclick="App.closeModal()">Cancelar</button><button class="btn btn-y">Guardar</button></div></div></form>`, 'sm:max-w-lg');
-    const C = $('#pfC'), M = $('#pfM'), P = $('#pfP'), B = $('#pfB');
-    C.oninput = M.oninput = () => { const c = parseNum(C.value), m = parseNum(M.value); if (c > 0 && M.value !== '') { P.value = fN(c * (1 + m / 100)); if (t) B.value = fN(c * (1 + m / 100) * t); } };
-    P.oninput = () => { const pr = parseNum(P.value), c = parseNum(C.value); if (t) B.value = fN(pr * t); if (c > 0) M.value = ((pr / c - 1) * 100).toFixed(1); };
-    B.oninput = () => { const pr = parseNum(B.value) / t, c = parseNum(C.value); P.value = fN(pr); if (c > 0) M.value = ((pr / c - 1) * 100).toFixed(1); };
+    const C = $('#pfC'), CB = $('#pfCB'), M = $('#pfM'), P = $('#pfP'), B = $('#pfB');
+    // Valores exactos (los campos muestran 2 decimales, pero se guardan completos)
+    let costoX = id ? (p.costo || 0) : null, precioX = id ? (p.precio || 0) : null;
+    const costoAct = () => costoX ?? parseNum(C.value);
+    const desdeMargen = () => { const c = costoAct(), m = parseNum(M.value); if (c > 0 && M.value !== '') { precioX = c * (1 + m / 100); P.value = fN(precioX); if (t) B.value = fN(precioX * t); } };
+    const margen = () => { const c = costoAct(); if (c > 0 && precioX) M.value = ((precioX / c - 1) * 100).toFixed(1); };
+    C.oninput = () => { costoX = parseNum(C.value); if (t) CB.value = fN(costoX * t); margen(); };
+    CB.oninput = () => { costoX = parseNum(CB.value) / t; C.value = fN(costoX); margen(); };
+    M.oninput = desdeMargen;
+    P.oninput = () => { precioX = parseNum(P.value); if (t) B.value = fN(precioX * t); margen(); };
+    B.oninput = () => { precioX = parseNum(B.value) / t; P.value = fN(precioX); margen(); };
     $('#prodF').onsubmit = async e => {
       e.preventDefault(); const f = new FormData(e.target);
-      const d = { nombre: f.get('nombre').trim(), categoria: f.get('categoria').trim() || 'General', costo: r2(parseNum(f.get('costo'))), precio: r2(parseNum(f.get('precio'))), actualizado: Date.now() };
+      const d = { nombre: f.get('nombre').trim(), categoria: f.get('categoria').trim() || 'General', costo: r6(costoX ?? parseNum(f.get('costo'))), precio: r6(precioX ?? parseNum(f.get('precio'))), actualizado: Date.now() };
       if (!d.nombre || !(d.precio > 0)) return toast('Nombre y precio son obligatorios', 'err');
       if (S.productos.some(x => norm(x.nombre) === norm(d.nombre) && x.id !== id)) return toast('Ya existe un producto con ese nombre', 'err');
       if (id) { d.activo = !!f.get('activo'); await DB.commit([{ op: 'update', c: 'productos', id, data: d }]); toast('Producto actualizado', 'ok'); closeModal(); }
@@ -1102,18 +1111,20 @@ const App = window.App = {
   importarCSV() {
     openModal(`${mHead('Cargar productos desde Excel')}<div class="p-5 text-sm"><p class="mb-2">Guarda tu hoja de Excel como <b>CSV</b> con estas columnas (la primera fila son los títulos):</p>
       <code class="block bg-stone-100 rounded-lg p-2 text-xs mb-3">nombre, categoria, costo, precio, stock</code>
-      <p class="text-xs text-stone-500 mb-3">Si ya existe un producto con el mismo nombre, se actualiza (el stock se ajusta con movimiento). Costo y precio en dólares. Acepta coma o punto y coma como separador.</p>
+      <p class="text-xs text-stone-500 mb-3">Si ya existe un producto con el mismo nombre, se actualiza (el stock se ajusta con movimiento). Costo y precio pueden ir en dólares (columnas costo, precio) o en bolívares (columnas costo_bs, precio_bs): los bolívares se pasan a dólares con la tasa del día que esté puesta.</p>
       <input type="file" accept=".csv,text/csv" id="csvIn" class="inp mb-3"><div id="csvPrev"></div>
       <div class="flex justify-between gap-2 mt-3"><button class="btn btn-w" onclick="App.plantillaCSV()">${ic('descargar')}Descargar plantilla</button><button class="btn btn-y" id="csvOk" disabled>Importar</button></div></div>`, 'sm:max-w-lg');
     let filas = [];
     $('#csvIn').onchange = async e => {
       const txt = await e.target.files[0].text(); const rows = parseCSV(txt); if (rows.length < 2) return toast('Archivo vacío', 'err');
       const h = rows[0].map(x => norm(x).trim()); const ix = k => h.findIndex(x => x.startsWith(k));
-      const I = { nombre: ix('nom'), categoria: ix('cat'), costo: ix('cost'), precio: h.findIndex(x => x === 'precio' || x.startsWith('precio $') || x === 'precio_usd' || x === 'precio usd'), stock: ix('stock') };
+      const I = { nombre: ix('nom'), categoria: ix('cat'), costo: ix('cost'), precio: h.findIndex(x => x === 'precio' || x.startsWith('precio $') || x === 'precio_usd' || x === 'precio usd'), stock: ix('stock') >= 0 ? ix('stock') : ix('cant') };
+      const enBs = i => i >= 0 && /\bbs\b|_bs/.test(h[i]); const tz = tasaV();
       if (I.precio < 0) I.precio = ix('prec'); if (I.nombre < 0) return toast('Falta la columna «nombre»', 'err');
-      filas = rows.slice(1).filter(r => (r[I.nombre] || '').trim()).map(r => ({ nombre: r[I.nombre].trim(), categoria: I.categoria >= 0 ? (r[I.categoria] || '').trim() || 'General' : 'General', costo: r2(parseNum(r[I.costo])), precio: r2(parseNum(r[I.precio])), stock: I.stock >= 0 ? r3(parseNum(r[I.stock])) : null }));
+      if ((enBs(I.costo) || enBs(I.precio)) && !tz) { e.target.value = ''; return toast('El archivo tiene precios en Bs: primero fija la tasa del día', 'err'); }
+      filas = rows.slice(1).filter(r => (r[I.nombre] || '').trim()).map(r => ({ nombre: r[I.nombre].trim(), categoria: I.categoria >= 0 ? (r[I.categoria] || '').trim() || 'General' : 'General', costo: r6(parseNum(r[I.costo]) / (enBs(I.costo) ? tz : 1)), precio: r6(parseNum(r[I.precio]) / (enBs(I.precio) ? tz : 1)), stock: I.stock >= 0 ? r3(parseNum(r[I.stock])) : null }));
       const nuevos = filas.filter(f => !S.productos.find(p => norm(p.nombre) === norm(f.nombre))).length;
-      $('#csvPrev').innerHTML = `<div class="rounded-xl bg-gata-50 p-3"><b>${filas.length}</b> productos leídos · ${nuevos} nuevos · ${filas.length - nuevos} se actualizarán<div class="text-xs text-stone-500 mt-1">Ej: ${esc(filas.slice(0, 3).map(f => f.nombre + ' ($' + fN(f.precio) + ')').join(', '))}</div></div>`;
+      $('#csvPrev').innerHTML = `<div class="rounded-xl bg-gata-50 p-3"><b>${filas.length}</b> productos leídos · ${nuevos} nuevos · ${filas.length - nuevos} se actualizarán${enBs(I.precio) ? `<div class="text-xs mt-1">Precios en Bs convertidos a la tasa <b>${fN(tz)}</b></div>` : ''}<div class="text-xs text-stone-500 mt-1">Ej: ${esc(filas.slice(0, 3).map(f => f.nombre + ' (' + fUSD(f.precio) + ' · ' + fBs(f.precio * tz) + ')').join(', '))}</div></div>`;
       $('#csvOk').disabled = !filas.length;
     };
     $('#csvOk').onclick = async () => {
@@ -1126,7 +1137,7 @@ const App = window.App = {
       try { await DB.commit(ops); closeModal(); toast(`${filas.length} productos importados`, 'ok'); } catch { toast('Error importando', 'err'); }
     };
   },
-  plantillaCSV() { descargarCSV('plantilla-productos.csv', [['nombre', 'categoria', 'costo', 'precio', 'stock'], ['Harina PAN 1 kg', 'Víveres', '0.95', '1.25', '48'], ['Queso blanco duro (kg)', 'Charcutería', '4.50', '6.00', '5']], true); },
+  plantillaCSV() { descargarCSV('plantilla-productos.csv', [['nombre', 'categoria', 'cantidad', 'costo_bs', 'precio_bs'], ['Harina PAN 1 kg', 'Alimento', '48', '850', '1100'], ['Chicle', 'Dulce', '500', '10', '15']], true); },
   imprimirLista() {
     const t = tasaV(); const por = {}; S.productos.filter(p => p.activo !== false).forEach(p => { (por[p.categoria || 'General'] = por[p.categoria || 'General'] || []).push(p); });
     imprimirHTML(`<div style="text-align:center;margin-bottom:8px"><img src="${LOGO_IMG}" style="width:90px;margin:0 auto 6px;display:block"><div style="font-size:20px;font-weight:800">${esc(S.tienda.nombre)} · Lista de precios</div><div>${fDiaLargo(S.dia)} · Tasa ${fN(t)} Bs/$</div></div>${Object.keys(por).sort().map(c => `<h3 style="font-weight:800;margin:10px 0 4px;border-bottom:2px solid #000">${esc(c)}</h3><table style="width:100%;border-collapse:collapse">${por[c].map(p => `<tr style="border-bottom:1px solid #ddd"><td style="padding:3px">${esc(p.nombre)}</td><td style="text-align:right;padding:3px;width:90px">$ ${fN(p.precio)}</td><td style="text-align:right;padding:3px;width:120px">Bs ${fN(p.precio * t)}</td></tr>`).join('')}</table>`).join('')}`, 'carta');
@@ -1155,12 +1166,12 @@ const App = window.App = {
     const ts = Date.now(), id = DB.newId(ent ? 'entradas' : 'salidas'); const total = r2(items.reduce((a, i) => a + i.cant * i.costo, 0));
     if (!ent && !S.tienda.sinStock) for (const i of items) if ((prod(i.id)?.stock || 0) < i.cant) return toast('No hay suficiente stock de ' + i.nombre, 'err');
     if (ent && d.pagar && cajaCerrada()) return toast('La caja de hoy está cerrada; desmarca «pagada con caja»', 'err');
-    const ops = [{ op: 'set', c: ent ? 'entradas' : 'salidas', id, data: { ts, dia: S.dia, items: items.map(i => ({ id: i.id, nombre: i.nombre, cant: i.cant, costo: r2(i.costo), ...(ent ? { precio: r2(i.precio) } : {}) })), total, proveedor: d.proveedor || '', factura: d.factura || '', motivo: ent ? 'Compra' : d.motivo, notas: d.notas || '', usuario: S.usuario, ...(ent && d.pagar ? { pagadoCon: d.metodo } : {}) } }];
+    const ops = [{ op: 'set', c: ent ? 'entradas' : 'salidas', id, data: { ts, dia: S.dia, items: items.map(i => ({ id: i.id, nombre: i.nombre, cant: i.cant, costo: r6(i.costo), ...(ent ? { precio: r6(i.precio) } : {}) })), total, proveedor: d.proveedor || '', factura: d.factura || '', motivo: ent ? 'Compra' : d.motivo, notas: d.notas || '', usuario: S.usuario, ...(ent && d.pagar ? { pagadoCon: d.metodo } : {}) } }];
     for (const i of items) {
       const p = prod(i.id); const upd = { stock: INC(ent ? i.cant : -i.cant), actualizado: ts };
       if (ent) {
-        const st = Math.max(0, p?.stock || 0); upd.costo = S.tienda.costoProm && st > 0 && p?.costo ? r2((st * p.costo + i.cant * i.costo) / (st + i.cant)) : r2(i.costo);
-        if (d.actualizarPrecio && i.precio > 0) upd.precio = r2(i.precio);
+        const st = Math.max(0, p?.stock || 0); upd.costo = S.tienda.costoProm && st > 0 && p?.costo ? r6((st * p.costo + i.cant * i.costo) / (st + i.cant)) : r6(i.costo);
+        if (d.actualizarPrecio && i.precio > 0) upd.precio = r6(i.precio);
       }
       ops.push({ op: 'update', c: 'productos', id: i.id, data: upd });
       ops.push({ op: 'set', c: 'movimientos', id: DB.newId('movimientos'), data: { productoId: i.id, nombre: i.nombre, tipo: ent ? 'entrada' : 'salida', cant: ent ? i.cant : -i.cant, costo: i.costo, ref: ent ? `Compra ${d.proveedor || ''} ${d.factura ? '#' + d.factura : ''}`.trim() : d.motivo + (d.notas ? ': ' + d.notas : ''), ts, dia: S.dia, usuario: S.usuario } });
