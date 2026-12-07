@@ -866,8 +866,51 @@ function telWA(t) {
 }
 const telBonito = d => d.startsWith('58') && d.length === 12 ? `0${d.slice(2, 5)}-${d.slice(5)}` : '+' + d;
 function textoWA(v) {
-  const T = S.tienda;
-  return `*${T.nombre}*\nFactura N° ${nFact(v)} · ${fFechaHora(v.ts)}${v.cliente?.nombre && v.cliente.nombre !== 'Consumidor final' ? `\nCliente: ${v.cliente.nombre}${v.cliente.doc ? ' · ' + v.cliente.doc : ''}` : ''}\n\n${v.items.map(i => `• ${fQ(i.cant)} x ${i.nombre} — $${fN(i.cant * i.precio)}`).join('\n')}\n\n${v.descuento ? `Descuento: -$${fN(v.descuento)}\n` : ''}*TOTAL: $${fN(v.total)}*\n*TOTAL: Bs ${fN(v.totalBs)}* (tasa ${fN(v.tasa)})\n\nPago: ${v.pagos.map(p => `${MET[p.metodo]?.nombre} ${fM(p.monto, p.moneda)}`).join(' + ')}${v.vuelto?.monto > 0 ? `\nVuelto: ${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}` : ''}\n\n${T.pie}`;
+  const T = S.tienda, L = '━━━━━━━━━━━━━━━━━━', t = v.tasa || 0;
+  const ICW = { efectivo_usd: '💵', efectivo_bs: '💴', pago_movil: '📱', transferencia: '🏦', punto: '💳', zelle: '🌐', fiado: '📒' };
+  const bs = n => 'Bs ' + fN(n), us = n => '$' + fN(n);
+  const cli = v.cliente && v.cliente.nombre && v.cliente.nombre !== 'Consumidor final' ? v.cliente : null;
+  const nArt = v.items.reduce((a, i) => a + i.cant, 0);
+  const r = [];
+  r.push(`🛒✨ *${(T.nombre || 'La Gata').toUpperCase()}* ✨🛒`);
+  if (T.slogan) r.push(`_${T.slogan}_`);
+  r.push(L);
+  if (v.estado === 'anulada') r.push('❌ *FACTURA ANULADA* ❌');
+  r.push(`🧾 *FACTURA N° ${nFact(v)}*`);
+  r.push(`📅 ${new Date(v.ts).toLocaleDateString('es-VE')}  🕐 ${fHora(v.ts)}`);
+  if (cli) { r.push(`👤 Cliente: *${cli.nombre}*`); if (cli.doc) r.push(`🆔 C.I./RIF: ${cli.doc}`); }
+  if (v.usuario) r.push(`🙋 Te atendió: ${String(v.usuario).split('@')[0]}`);
+  if (v.reemplazaA) r.push(`✏️ Corrige la factura N° ${typeof v.reemplazaA === 'number' ? pad(v.reemplazaA) : v.reemplazaA}`);
+  r.push(L);
+  r.push(`🛍️ *TU COMPRA* (${fQ(nArt)} artículo${nArt === 1 ? '' : 's'})`, '');
+  for (const i of v.items) {
+    r.push(`▫️ *${fQ(i.cant)} x ${i.nombre}*`);
+    r.push(`      ${bs(i.precio * t)} c/u  ➜  *${bs(i.cant * i.precio * t)}*`);
+  }
+  r.push(L);
+  if (v.descuento) { r.push(`🧮 Subtotal: ${bs(v.subtotal * t)}`, `🏷️ Descuento: -${bs(v.descuento * t)} 🎉`); }
+  r.push(`💰 *TOTAL: ${bs(v.totalBs)}*`);
+  r.push(`💵 *TOTAL: ${us(v.total)}*`);
+  r.push(`📈 Tasa del día: ${fN(t)} Bs/$`);
+  r.push(L);
+  r.push('💳 *FORMA DE PAGO*');
+  for (const pg of v.pagos) r.push(`${ICW[pg.metodo] || '•'} ${MET[pg.metodo]?.nombre}: *${fM(pg.monto, pg.moneda)}*${pg.ref ? `  (Ref. ${pg.ref})` : ''}`);
+  if (v.vuelto?.monto > 0) r.push(`🔄 Vuelto (${MET[v.vuelto.metodo]?.nombre}): *${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}*`);
+  const fi = v.pagos.find(pg => pg.metodo === 'fiado');
+  if (fi) {
+    const c = v.cliente?.id ? cliente(v.cliente.id) : null;
+    r.push(`📒 Quedó a crédito: *${us(fi.monto)}* (${bs(fi.monto * t)})`);
+    if (c && c.deuda > 0.009) r.push(`📌 Tu saldo pendiente hoy: *${us(c.deuda)}*`);
+  } else r.push('✅ *¡Pagado!*');
+  r.push(L);
+  if (T.direccion) r.push(`📍 ${T.direccion}`);
+  if (T.telefono) r.push(`📞 ${T.telefono}`);
+  if (T.pmTel) r.push(`📲 Pago móvil: ${[T.pmBanco, T.pmTel, T.pmCI].filter(Boolean).join(' · ')}`);
+  if (T.direccion || T.telefono || T.pmTel) r.push(L);
+  r.push(`🙏 ${T.pie || '¡Gracias por tu compra!'}`);
+  r.push('💛 Todo lo de la casa, ¡cerquita de ti! 🛒');
+  r.push('', '_Documento no fiscal_');
+  return r.join('\n');
 }
 
 /* ============================ Acciones ============================ */
