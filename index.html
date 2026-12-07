@@ -47,11 +47,18 @@ tailwind.config = { theme: { extend: {
   #tip { position:fixed; pointer-events:none; z-index:90; background:#1C1917; color:#fff; font-size:.75rem; padding:.4rem .6rem; border-radius:8px; display:none; white-space:nowrap; box-shadow:0 4px 12px rgba(0,0,0,.2); }
   .prod-card { transition: all .12s; } .prod-card:hover { border-color:#FACC15; transform: translateY(-1px); box-shadow:0 4px 14px rgba(234,179,8,.18); }
   .fade-in { animation: fi .15s ease-out; } @keyframes fi { from { opacity:0; transform: translateY(4px);} to { opacity:1; transform:none; } }
-  #printArea { display:none; }
+  /* Impresión: el ticket se mide y se manda con su tamaño exacto (ver imprimirHTML) */
+  #printArea { display:none; color:#000; background:#fff; }
+  #printArea * { color:#000 !important; }
+  #printArea.ticket58, #printArea.ticket80 { box-sizing:border-box; font-family:Arial, Helvetica, sans-serif; font-weight:700; line-height:1.3; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  #printArea.ticket58 { width:58mm; padding:2mm 4mm 4mm; font-size:11.5px; }
+  #printArea.ticket80 { width:80mm; padding:2mm 4mm 4mm; font-size:13px; }
+  #printArea.carta { width:100%; font-family:Inter, sans-serif; font-size:12px; }
+  #printArea.medir { display:block !important; position:absolute; left:-10000px; top:0; }
   @media print {
+    html, body { margin:0 !important; padding:0 !important; background:#fff !important; }
     body > *:not(#printArea) { display:none !important; }
-    #printArea { display:block !important; color:#000; font-family: 'Courier New', monospace; font-size:11px; }
-    #printArea.ticket58 { width:48mm; } #printArea.ticket80 { width:72mm; } #printArea.carta { width:100%; font-family: Inter, sans-serif; font-size:12px; }
+    #printArea { display:block !important; position:static !important; }
     .no-print { display:none !important; }
   }
   .tk-line { border-top:1px dashed #000; margin:4px 0; }
@@ -829,14 +836,23 @@ function htmlFactura(v, forPrint = false) {
     ${linea}<div><b>Forma de pago</b></div>${v.pagos.map(p => `<div class="tk-row"><span>${MET[p.metodo]?.nombre}${p.ref ? ' Ref ' + esc(p.ref) : ''}</span><span>${fM(p.monto, p.moneda)}</span></div>`).join('')}
     ${v.vuelto?.monto > 0 ? `<div class="tk-row"><span>Vuelto (${MET[v.vuelto.metodo]?.nombre})</span><span>${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}</span></div>` : ''}
     ${linea}<div style="text-align:center">${esc(T.pie)}</div>${T.pmTel ? `<div style="text-align:center;margin-top:3px">Pago móvil: ${esc(T.pmBanco)} · ${esc(T.pmTel)} · ${esc(T.pmCI)}</div>` : ''}
-    <div style="text-align:center;font-size:9px;margin-top:4px">Documento no fiscal</div></div>`;
+    <div style="text-align:center;font-size:10px;margin-top:4px">Documento no fiscal</div></div>`;
 }
-function imprimirHTML(html, formato) {
+async function imprimirHTML(html, formato) {
   const pa = $('#printArea'); const f = String(formato || S.tienda.ticket);
   pa.className = f === 'carta' ? 'carta' : 'ticket' + f; pa.innerHTML = html;
   let st = $('#pageStyle'); if (!st) { st = document.createElement('style'); st.id = 'pageStyle'; document.head.appendChild(st); }
-  st.textContent = f === 'carta' ? '@page { size: auto; margin: 12mm; }' : `@page { size: ${f}mm auto; margin: 2mm; }`;
-  setTimeout(() => window.print(), 50);
+  if (f === 'carta') st.textContent = '@page { size: auto; margin: 12mm; }';
+  else {
+    // Medir el ticket ya armado para mandarle a la impresora una hoja del tamaño exacto (ancho del rollo x alto del ticket).
+    // Con alto "auto" Chrome manda una hoja carta y la térmica la encoge hasta que sale en blanco.
+    pa.classList.add('medir');
+    await Promise.all([...pa.querySelectorAll('img')].map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
+    const altoMm = Math.ceil(pa.getBoundingClientRect().height * 25.4 / 96) + 6;
+    pa.classList.remove('medir');
+    st.textContent = `@page { size: ${f}mm ${altoMm}mm; margin: 0; }`;
+  }
+  setTimeout(() => window.print(), 80);
 }
 function textoWA(v) {
   const T = S.tienda;
