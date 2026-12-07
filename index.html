@@ -706,10 +706,10 @@ VIEWS.clientes = {
     const deud = S.clientes.filter(c => (c.deuda || 0) > 0.009); const totD = deud.reduce((a, c) => a + c.deuda, 0);
     return `${pageHead('Fiado', 'Clientes que compran a crédito, cuánto deben y sus abonos')}
     <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">${kpi('Clientes', S.clientes.length)}${kpi('Deben', deud.length + ' cliente' + (deud.length === 1 ? '' : 's'))}${kpi('Total por cobrar', fUSD(totD), fBs(totD * tasaV()))}</div>
-    <div class="card p-3 mb-3 flex flex-wrap gap-2"><button class="btn btn-y" onclick="App.editarCliente()">${ic('mas')}Nuevo cliente</button><input id="cliQ" class="inp flex-1 min-w-[180px]" placeholder="Buscar cliente" oninput="App.cliBuscar(this.value)" value="${esc(S.cliQ || '')}"></div>
+    <div class="card p-3 mb-3 flex flex-wrap gap-2"><button class="btn btn-y" onclick="App.editarCliente()">${ic('mas')}Nuevo cliente</button>${deud.length ? `<button class="btn btn-wa" onclick="App.cobrarMorosos()">${ic('mensaje')}Cobrar a los que deben (${deud.length})</button>` : ''}<input id="cliQ" class="inp flex-1 min-w-[180px]" placeholder="Buscar cliente" oninput="App.cliBuscar(this.value)" value="${esc(S.cliQ || '')}"></div>
     <div class="card overflow-x-auto">${S.clientes.length ? `<table class="tbl"><thead><tr><th>Cliente</th><th>Cédula</th><th>Teléfono</th><th class="text-right">Debe $</th><th class="text-right">Debe Bs (hoy)</th><th></th></tr></thead><tbody>
-      ${S.clientes.filter(c => !S.cliQ || norm(c.nombre + c.doc + c.tel).includes(norm(S.cliQ))).sort((a, b) => (b.deuda || 0) - (a.deuda || 0)).map(c => `<tr><td class="font-semibold">${esc(c.nombre)}</td><td class="num">${esc(c.doc || '—')}</td><td class="num">${esc(c.tel || '—')}</td><td class="text-right num font-bold ${(c.deuda || 0) > 0.009 ? 'text-red-600' : 'text-stone-400'}">${fN(c.deuda || 0)}</td><td class="text-right num">${fN((c.deuda || 0) * tasaV())}</td>
-      <td class="text-right whitespace-nowrap">${(c.deuda || 0) > 0.009 ? `<button class="btn btn-sm btn-y" onclick="App.abonar('${c.id}')">${ic('billete', 'w-3.5 h-3.5')}Abonar</button> ` : ''}<button class="btn btn-sm btn-w" onclick="App.estadoCuenta('${c.id}')">${ic('historial', 'w-3.5 h-3.5')}Cuenta</button> <button class="btn btn-sm btn-w" onclick="App.editarCliente('${c.id}')">${ic('editar', 'w-3.5 h-3.5')}Editar</button></td></tr>`).join('')}</tbody></table>` : vacio('Registra los clientes a los que les fías', 'libreta')}</div>`;
+      ${S.clientes.filter(c => !S.cliQ || norm(c.nombre + c.doc + c.tel).includes(norm(S.cliQ))).sort((a, b) => (b.deuda || 0) - (a.deuda || 0)).map(c => `<tr><td class="font-semibold">${esc(c.nombre)}</td><td class="num">${esc(c.doc || '—')}</td><td class="num">${esc(c.tel || '—')}${c.ultimoCobro ? `<div class="text-[10px] text-emerald-700">cobrado por WhatsApp ${fDia(new Date(c.ultimoCobro).toLocaleDateString('en-CA'))}</div>` : ''}</td><td class="text-right num font-bold ${(c.deuda || 0) > 0.009 ? 'text-red-600' : 'text-stone-400'}">${fN(c.deuda || 0)}</td><td class="text-right num">${fN((c.deuda || 0) * tasaV())}</td>
+      <td class="text-right whitespace-nowrap">${(c.deuda || 0) > 0.009 ? `<button class="btn btn-sm btn-wa" onclick="App.cobrarDeudaWA('${c.id}')">${ic('mensaje', 'w-3.5 h-3.5')}Cobrar</button> <button class="btn btn-sm btn-y" onclick="App.abonar('${c.id}')">${ic('billete', 'w-3.5 h-3.5')}Abonar</button> ` : ''}<button class="btn btn-sm btn-w" onclick="App.estadoCuenta('${c.id}')">${ic('historial', 'w-3.5 h-3.5')}Cuenta</button> <button class="btn btn-sm btn-w" onclick="App.editarCliente('${c.id}')">${ic('editar', 'w-3.5 h-3.5')}Editar</button></td></tr>`).join('')}</tbody></table>` : vacio('Registra los clientes a los que les fías', 'libreta')}</div>`;
   },
   refresh() { $('#view').firstElementChild.innerHTML = this.html(); }
 };
@@ -887,6 +887,47 @@ function textoCobroWA(nombre) {
   r.push('✅ Cuando pagues, envíanos por aquí el *capture* o el *número de referencia* y te mandamos tu factura. 🧾');
   if (T.direccion) r.push(`📍 ${T.direccion}`);
   r.push('', '🙏 ¡Gracias por preferirnos! 💛');
+  return r.join('\n');
+}
+// Facturas fiadas que siguen pendientes: los abonos se aplican a las compras más viejas primero
+function cuentaPendiente(movs) {
+  const cargos = movs.filter(m => m.tipo === 'cargo').sort((a, b) => a.ts - b.ts).map(m => ({ numero: m.numero, ts: m.ts, monto: m.usd, resta: m.usd, ventaId: m.ventaId }));
+  const anul = new Set(movs.filter(m => m.tipo === 'anulación').map(m => m.ventaId));
+  const vivos = cargos.filter(c => !anul.has(c.ventaId));
+  let pagado = movs.filter(m => m.tipo === 'abono').reduce((a, m) => a + (m.usd || 0), 0); const abonado = pagado;
+  for (const c of vivos) { const x = Math.min(c.resta, pagado); c.resta = r2(c.resta - x); pagado -= x; }
+  return { pendientes: vivos.filter(c => c.resta > 0.009), abonado: r2(abonado) };
+}
+function textoMorosoWA(c, movs) {
+  const T = S.tienda, L = '━━━━━━━━━━━━━━━━━━', tz = tasaV();
+  const bs = n => 'Bs ' + fN(n), us = n => '$' + fN(n);
+  const { pendientes } = cuentaPendiente(movs || []);
+  const nombre = String(c.nombre || '').split(' ')[0];
+  const r = [`🛒✨ *${(T.nombre || 'La Gata').toUpperCase()}* ✨🛒`];
+  if (T.slogan) r.push(`_${T.slogan}_`);
+  r.push(L, `👋 ¡Hola *${nombre}*! Esperamos que estés muy bien. 😊`, 'Te escribimos para recordarte tu cuenta pendiente con nosotros:', '');
+  if (pendientes.length) {
+    r.push('📒 *TU CUENTA*');
+    const ult = pendientes.slice(-8);
+    if (pendientes.length > ult.length) r.push(`▫️ ${pendientes.length - ult.length} compra(s) anteriores`);
+    for (const x of ult) {
+      const f = new Date(x.ts).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' });
+      const nf = typeof x.numero === 'number' ? pad(x.numero) : x.numero;
+      r.push(`🧾 Factura N° ${nf} · ${f}  ➜  *${us(x.resta)}*${x.resta < x.monto - 0.009 ? ' _(con abono)_' : ''}`);
+    }
+    r.push(L);
+  }
+  r.push(`💰 *SALDO PENDIENTE: ${bs(c.deuda * tz)}*`, `💵 *(${us(c.deuda)})*`, `📈 Tasa de hoy: ${fN(tz)} Bs/$`, L);
+  if (T.pmTel) {
+    r.push('📲 *PAGA POR PAGO MÓVIL*');
+    if (T.pmBanco) r.push(`🏦 Banco: *${T.pmBanco}*`);
+    r.push(`📞 Teléfono: *${T.pmTel}*`);
+    if (T.pmCI) r.push(`🆔 C.I./RIF: *${T.pmCI}*`);
+    r.push(`💸 Monto: *${bs(c.deuda * tz)}*`, L);
+  }
+  r.push('✅ Cuando pagues, envíanos por aquí el *capture* o el *número de referencia*.', '💪 Si no puedes completo, ¡también puedes abonar lo que puedas!');
+  if (T.direccion) r.push(`📍 ${T.direccion}`);
+  r.push('', '🙏 ¡Gracias por tu confianza! 💛');
   return r.join('\n');
 }
 function textoWA(v) {
@@ -1147,6 +1188,36 @@ const App = window.App = {
       toast('Solicitud enviada. Cuando pague, toca «Cobrar».', 'ok');
     };
   },
+  // Cobrar una deuda de fiado por WhatsApp
+  async cobrarDeudaWA(id, tel) {
+    const c = cliente(id); if (!c) return;
+    if (!tasaV()) { toast('Primero fija la tasa del día', 'err'); return App.modalTasa(); }
+    const n = telWA(tel || c.tel);
+    if (!n) return App.pedirTelCliente(id);
+    const win = window.open('', '_blank'); // abrir ya (con el toque) para que el navegador no lo bloquee
+    let movs = []; try { movs = await DB.get('abonos', [['clienteId', '==', id]]); } catch {}
+    const url = `https://api.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(textoMorosoWA(c, movs))}`;
+    if (win) win.location.href = url; else window.open(url, '_blank');
+    const data = { ultimoCobro: Date.now() }; if (tel && !c.tel) data.tel = tel;
+    try { await DB.commit([{ op: 'update', c: 'clientes', id, data }]); } catch {}
+    if ($('#moro_' + id)) { $('#moro_' + id).innerHTML = `${ic('ok', 'w-4 h-4')}Enviado`; $('#moro_' + id).className = 'btn btn-sm btn-w text-emerald-700'; }
+  },
+  pedirTelCliente(id) {
+    const c = cliente(id);
+    openModal(`${mHead('WhatsApp de ' + esc(c.nombre), 'Este cliente no tiene número guardado')}<div class="p-5"><label class="lbl">Número de WhatsApp</label><input class="inp num mb-4" id="ptTel" inputmode="tel" placeholder="0414-0000000" autofocus>
+      <button class="btn btn-wa w-full" id="ptBtn">${ic('mensaje')}Guardar y cobrar por WhatsApp</button></div>`, 'sm:max-w-sm');
+    $('#ptBtn').onclick = () => { const t = $('#ptTel').value.trim(); if (!telWA(t)) { toast('Número no válido (ej: 0414-1234567)', 'err'); return; } closeModal(); App.cobrarDeudaWA(id, t); };
+  },
+  cobrarMorosos() {
+    const l = S.clientes.filter(c => (c.deuda || 0) > 0.009).sort((a, b) => b.deuda - a.deuda); const tz = tasaV();
+    const hace = ts => { if (!ts) return ''; const d = Math.floor((Date.now() - ts) / 864e5); return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : `hace ${d} días`; };
+    openModal(`${mHead('Cobrar a los que deben', l.length + ' cliente(s) · total ' + fUSD(l.reduce((a, c) => a + c.deuda, 0)))}<div class="p-4">
+      <p class="text-xs text-stone-500 mb-3">Toca <b>Cobrar</b> en cada cliente: se abre su chat con la cuenta detallada, el saldo en Bs a la tasa de hoy y el pago móvil. Envíalo y sigue con el siguiente.</p>
+      <div class="space-y-2 max-h-[60vh] overflow-y-auto scroll-thin">${l.map(c => `<div class="flex items-center gap-3 rounded-xl border border-stone-200 p-3">
+        <div class="flex-1 min-w-0"><div class="font-semibold truncate">${esc(c.nombre)}</div><div class="text-xs text-stone-500 num">${c.tel ? esc(c.tel) : '<span class="text-red-600">sin teléfono</span>'}${c.ultimoCobro ? ' · cobrado ' + hace(c.ultimoCobro) : ''}${c.ultimaCompra ? ' · compró ' + hace(c.ultimaCompra) : ''}</div></div>
+        <div class="text-right"><div class="font-extrabold num">${fUSD(c.deuda)}</div><div class="text-[11px] text-stone-500 num">${fBs(c.deuda * tz)}</div></div>
+        <button class="btn btn-sm btn-wa" id="moro_${c.id}" onclick="App.cobrarDeudaWA('${c.id}')">${ic('mensaje', 'w-3.5 h-3.5')}Cobrar</button></div>`).join('')}</div></div>`, 'sm:max-w-lg');
+  },
   async enviarWA(id) {
     const v = await App.buscarVenta(id); if (!v) return;
     const escrito = $('#waTel')?.value.trim();
@@ -1368,7 +1439,7 @@ const App = window.App = {
     const l = (await DB.get('abonos', [['clienteId', '==', id]])).sort((a, b) => b.ts - a.ts);
     const tel = (c.tel || '').replace(/\D/g, '').replace(/^0/, '58');
     $('#ecBox').innerHTML = (l.length ? `<div class="max-h-[55vh] overflow-y-auto scroll-thin"><table class="tbl"><thead><tr><th>Fecha</th><th>Concepto</th><th class="text-right">Cargo $</th><th class="text-right">Abono $</th></tr></thead><tbody>${l.map(a => `<tr><td class="text-xs num">${fFechaHora(a.ts)}</td><td class="text-xs">${a.tipo === 'cargo' ? 'Compra fiada factura #' + esc(typeof a.numero === 'number' ? pad(a.numero) : a.numero) : a.tipo === 'abono' ? 'Abono ' + (MET[a.metodo]?.nombre || '') + ' ' + fM(a.monto, MET[a.metodo]?.mon) + (a.ref ? ' Ref ' + esc(a.ref) : '') : 'Anulación de factura'}</td><td class="text-right num text-red-600">${a.tipo !== 'abono' ? fN(a.usd) : ''}</td><td class="text-right num text-emerald-700">${a.tipo === 'abono' ? fN(a.usd) : ''}</td></tr>`).join('')}</tbody></table></div>` : vacio('Sin movimientos')) +
-      (tel && c.deuda > 0.009 ? `<a class="btn btn-y w-full mt-4" target="_blank" href="https://api.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(`*${S.tienda.nombre}*\nHola ${c.nombre}, te recordamos tu saldo pendiente: *$${fN(c.deuda)}* (Bs ${fN(c.deuda * tasaV())} a tasa de hoy).${S.tienda.pmTel ? `\nPago móvil: ${S.tienda.pmBanco} ${S.tienda.pmTel} ${S.tienda.pmCI}` : ''}\n¡Gracias!`)}">${ic('mensaje')}Recordar deuda por WhatsApp</a>` : '');
+      (c.deuda > 0.009 ? `<button class="btn btn-wa w-full mt-4" onclick="App.cobrarDeudaWA('${c.id}')">${ic('mensaje')}Cobrar por WhatsApp</button>` : '');
   },
 
   /* ---- Caja ---- */
