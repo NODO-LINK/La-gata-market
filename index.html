@@ -427,7 +427,7 @@ const NAV = [
   ['Sistema', [['ajustes', 'ajustes', 'Ajustes']]],
 ];
 const NAV_MOVIL = ['dashboard', 'vender', 'caja', 'inventario'];
-const navActivo = id => S.view === id || (id === 'inventario' && ['entradas', 'salidas'].includes(S.view));
+const navActivo = id => S.view === id || (id === 'inventario' && ['entradas', 'salidas', 'reponer'].includes(S.view));
 function pintarNav() {
   const todos = NAV.flatMap(g => g[1]);
   $('#sideNav').innerHTML = NAV.map(([g, items]) => `<div class="px-3 pt-4 pb-1 text-[10px] font-bold uppercase tracking-widest text-stone-400">${g}</div>` + items.map(([id, i, t]) => `<a href="#${id}" class="nav-a ${navActivo(id) ? 'on' : ''}">${ic(i, 'w-[18px] h-[18px]')}${t}</a>`).join('')).join('');
@@ -634,7 +634,7 @@ VIEWS.ventas = {
 };
 
 /* ----------------------------- Inventario ----------------------------- */
-const tabsInv = () => `<div class="flex gap-1 p-1 bg-white border border-gata-100 rounded-2xl mb-4 overflow-x-auto scroll-thin">${[['inventario', 'paquete', 'Productos'], ['entradas', 'entrada', 'Entrada de mercancía'], ['salidas', 'salida', 'Salida de mercancía']].map(([id, i, t]) => `<a href="#${id}" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold whitespace-nowrap ${S.view === id ? 'bg-gata-400 text-tinta' : 'text-stone-500 hover:bg-gata-50'}">${ic(i)}${t}</a>`).join('')}</div>`;
+const tabsInv = () => `<div class="flex gap-1 p-1 bg-white border border-gata-100 rounded-2xl mb-4 overflow-x-auto scroll-thin">${[['inventario', 'paquete', 'Productos'], ['entradas', 'entrada', 'Entrada de mercancía'], ['salidas', 'salida', 'Salida de mercancía'], ['reponer', 'carrito', 'Por reponer']].map(([id, i, t]) => `<a href="#${id}" class="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold whitespace-nowrap ${S.view === id ? 'bg-gata-400 text-tinta' : 'text-stone-500 hover:bg-gata-50'}">${ic(i)}${t}</a>`).join('')}</div>`;
 VIEWS.inventario = {
   html() {
     const act = S.productos.filter(p => p.activo !== false);
@@ -698,6 +698,54 @@ function vistaDoc(tipo) {
     </div></div>`;
 }
 async function cargarLista(tipo) { const col = tipo === 'entrada' ? 'entradas' : 'salidas'; try { const l = await DB.get(col, [['dia', '>=', addDias(S.dia, -30)]]); S.listas[tipo] = l.sort((a, b) => b.ts - a.ts); } catch { S.listas[tipo] = []; } if (S.view === (tipo === 'entrada' ? 'entradas' : 'salidas')) render(); }
+/* ----------------------------- Por reponer ----------------------------- */
+// Reporte a pedido (no es alerta): según las ventas de los últimos días, qué se acabó o se acabará y cuánto pedir
+async function cargarReponer() {
+  let l = []; try { l = await DB.get('ventas', [['dia', '>=', addDias(S.dia, -13)]]); } catch {}
+  S.repo = { ventas: l.filter(v => v.estado !== 'anulada') }; if (S.view === 'reponer') render();
+}
+function calcReponer() {
+  const vs = S.repo.ventas, cob = S.repoCob || 7;
+  const desde = vs.reduce((m, v) => v.dia < m ? v.dia : m, S.dia);
+  const dias = Math.max(1, Math.min(14, Math.round((new Date(S.dia + 'T12:00') - new Date(desde + 'T12:00')) / 864e5) + 1));
+  const vend = {}; for (const v of vs) for (const it of v.items) vend[it.id] = (vend[it.id] || 0) + it.cant;
+  const rows = [];
+  for (const p of S.productos.filter(p => p.activo !== false && (!S.repoCat || (p.categoria || 'General') === S.repoCat))) {
+    const st = Math.max(0, p.stock || 0), pd = (vend[p.id] || 0) / dias, alcanza = pd > 0 ? st / pd : (st > 0 ? Infinity : 0);
+    if (st > 0 && alcanza >= cob) continue;
+    let sug = pd > 0 ? pd * cob - st : 0; sug = p.porPeso ? r3(Math.max(0, sug)) : Math.max(0, Math.ceil(sug));
+    const q = S.repoQty?.[p.id]; rows.push({ p, st, pd, alcanza, sug, pedir: q != null ? q : sug });
+  }
+  rows.sort((a, b) => a.alcanza - b.alcanza || b.pd - a.pd);
+  return { rows, dias, cob };
+}
+VIEWS.reponer = {
+  html() {
+    const cats = [...new Set(S.productos.map(p => p.categoria || 'General'))].sort();
+    const head = `${pageHead('Inventario', 'Lo que se acabó o se va a acabar, según lo que vendes')}${tabsInv()}`;
+    if (!S.repo) return head + `<div class="card p-6">${vacio('Calculando con las ventas de los últimos días…', 'historial')}</div>`;
+    const { rows, dias, cob } = calcReponer(), tz = tasaV();
+    const agot = rows.filter(r => r.st <= 0).length, costo = rows.reduce((a, r) => a + (r.pedir || 0) * (r.p.costo || 0), 0);
+    const alc = r => r.st <= 0 ? '<span class="chip bg-red-100 text-red-700">Agotado</span>' : `<span class="chip ${r.alcanza < 2 ? 'bg-red-50 text-red-700' : 'bg-gata-100 text-gata-800'}">${r.alcanza < 1 ? 'menos de 1 día' : Math.floor(r.alcanza) + ' día' + (Math.floor(r.alcanza) === 1 ? '' : 's')}</span>`;
+    return head + `
+    <div class="card p-3 mb-4 flex flex-wrap items-end gap-3">
+      <div><label class="lbl">Comprar para</label><select class="inp !w-auto" onchange="S.repoCob=+this.value;S.repoQty={};render()">${[3, 7, 15, 30].map(d => `<option value="${d}" ${cob === d ? 'selected' : ''}>${d} días</option>`).join('')}</select></div>
+      <div><label class="lbl">Categoría</label><select class="inp !w-auto" onchange="S.repoCat=this.value;render()"><option value="">Todas</option>${cats.map(c => `<option ${S.repoCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+      <p class="text-xs text-stone-500 flex-1 min-w-[220px]">Calculado con las ventas de los últimos <b>${dias} día${dias === 1 ? '' : 's'}</b>. La cantidad a pedir alcanza para ${cob} días; puedes cambiarla antes de imprimir o enviar.</p></div>
+    <div class="grid grid-cols-2 lg:grid-cols-3 gap-3 mb-4">${kpi('Agotados', agot)}${kpi('Por reponer', rows.length, 'productos en la lista')}${kpi('Costo estimado del pedido', fBs(costo * tz), fUSD(costo))}</div>
+    <div class="card overflow-x-auto mb-4">${rows.length ? `<table class="tbl"><thead><tr><th>Producto</th><th class="text-right">Hay</th><th class="text-right">Vende por día</th><th>Alcanza para</th><th class="text-right w-32">Pedir</th><th class="text-right">Costo Bs</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td class="font-semibold">${esc(r.p.nombre)}<div class="text-[11px] font-normal text-stone-500">${esc(r.p.categoria || 'General')}</div></td><td class="text-right num">${r.p.porPeso ? fCant(r.st, true) : fQ(r.st)}</td>
+        <td class="text-right num text-stone-600">${r.pd > 0 ? (r.p.porPeso ? fCant(r.pd, true) : fN(r.pd)) : '<span class="text-stone-400">sin ventas</span>'}</td><td>${alc(r)}</td>
+        <td class="text-right"><input id="rq_${r.p.id}" class="inp !py-1 !w-28 num text-right" inputmode="decimal" value="${r.pedir ? fQ(r.pedir) : ''}" placeholder="0" oninput="App.repoSet('${r.p.id}',this.value)"></td>
+        <td class="text-right num">${fN((r.pedir || 0) * (r.p.costo || 0) * tz)}</td></tr>`).join('')}</tbody></table>` : vacio('Nada por reponer para los próximos ' + cob + ' días', 'ok')}</div>
+    ${rows.length ? `<div class="card p-4 flex flex-wrap gap-2 items-center"><div class="text-sm text-stone-600 mr-auto">Con la lista lista:</div>
+      <button class="btn btn-w" onclick="App.imprimirReponer()">${ic('imprimir')}Imprimir lista</button>
+      <button class="btn btn-wa" onclick="App.enviarReponer()">${ic('mensaje')}Enviar al proveedor por WhatsApp</button>
+      <button class="btn btn-y" onclick="App.reponerAEntrada()">${ic('entrada')}Ya compré: registrar la entrada</button></div>` : ''}`;
+  },
+  after(full) { if (full) { S.repo = null; S.repoQty = {}; cargarReponer(); } },
+  refresh() { if (S.repo) $('#view').firstElementChild.innerHTML = this.html(); }
+};
 VIEWS.entradas = { html: () => vistaDoc('entrada'), after(full) { if (full) cargarLista('entrada'); } };
 VIEWS.salidas = { html: () => vistaDoc('salida'), after(full) { if (full) cargarLista('salida'); } };
 VIEWS.entradas.refresh = VIEWS.salidas.refresh = function () { $('#view').firstElementChild.innerHTML = this.html(); };
@@ -1247,6 +1295,22 @@ const App = window.App = {
         <div class="flex-1 min-w-0"><div class="font-semibold truncate">${esc(c.nombre)}</div><div class="text-xs text-stone-500 num">${c.tel ? esc(c.tel) : '<span class="text-red-600">sin teléfono</span>'}${c.ultimoCobro ? ' · cobrado ' + hace(c.ultimoCobro) : ''}${c.ultimaCompra ? ' · compró ' + hace(c.ultimaCompra) : ''}</div></div>
         <div class="text-right"><div class="font-extrabold num">${fUSD(c.deuda)}</div><div class="text-[11px] text-stone-500 num">${fBs(c.deuda * tz)}</div></div>
         <button class="btn btn-sm btn-wa" id="moro_${c.id}" onclick="App.cobrarDeudaWA('${c.id}')">${ic('mensaje', 'w-3.5 h-3.5')}Cobrar</button></div>`).join('')}</div></div>`, 'sm:max-w-lg');
+  },
+  repoSet(id, v) { S.repoQty = S.repoQty || {}; S.repoQty[id] = parseNum(v); },
+  listaReponer() { return calcReponer().rows.filter(r => r.pedir > 0); },
+  imprimirReponer() {
+    const l = App.listaReponer(); if (!l.length) return toast('Pon cuánto pedir en al menos un producto', 'err');
+    imprimirHTML(`<div style="text-align:center"><div style="font-size:15px;font-weight:800">${esc(S.tienda.nombre)}</div><div style="font-weight:800">LISTA DE REPOSICIÓN</div><div>${fFechaHora(Date.now())}</div></div><div class="tk-line"></div>${l.map(r => `<div class="tk-row"><span>${esc(r.p.nombre)}</span><b>${r.p.porPeso ? fCant(r.pedir, true) : fQ(r.pedir)}</b></div>`).join('')}<div class="tk-line"></div><div>${l.length} producto(s)</div>`);
+  },
+  enviarReponer() {
+    const l = App.listaReponer(); if (!l.length) return toast('Pon cuánto pedir en al menos un producto', 'err');
+    const t = [`📦 *PEDIDO — ${(S.tienda.nombre || 'La Gata').toUpperCase()}*`, `📅 ${new Date().toLocaleDateString('es-VE')}`, '━━━━━━━━━━━━━━━━━━', ...l.map(r => `▫️ *${r.p.porPeso ? fCant(r.pedir, true) : fQ(r.pedir)}* — ${r.p.nombre}`), '━━━━━━━━━━━━━━━━━━', `🧾 ${l.length} producto(s)`, '', '🙏 ¡Gracias!'].join('\n');
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(t)}`, '_blank');
+  },
+  reponerAEntrada() {
+    const l = App.listaReponer(); if (!l.length) return toast('Pon cuánto pedir en al menos un producto', 'err');
+    S.doc = { tipo: 'entrada', items: l.map(r => ({ id: r.p.id, nombre: r.p.nombre, cant: r.pedir, costo: r.p.costo || 0, precio: r.p.precio || 0 })), proveedor: '', factura: '', notas: 'Reposición', motivo: MOTIVOS_SALIDA[0], pagar: false, metodo: 'efectivo_usd', actualizarPrecio: true };
+    location.hash = 'entradas'; toast('Revisa cantidades y costos de la factura del proveedor y guarda', 'ok');
   },
   async enviarWA(id) {
     const v = await App.buscarVenta(id); if (!v) return;
