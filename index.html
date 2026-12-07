@@ -856,7 +856,7 @@ async function imprimirHTML(html, formato) {
   }
   setTimeout(() => window.print(), 80);
 }
-// Número venezolano a formato internacional para wa.me: 0414-1234567 → 584141234567
+// Número venezolano a formato internacional para WhatsApp (se usa api.whatsapp.com: el link corto wa.me daña los emojis): 0414-1234567 → 584141234567
 function telWA(t) {
   let d = String(t || '').replace(/\D/g, '');
   if (d.startsWith('00')) d = d.slice(2);
@@ -1105,7 +1105,7 @@ const App = window.App = {
     const escrito = $('#waTel')?.value.trim();
     const n = telWA(escrito || v.cliente?.tel);
     if (!n) { toast('Escribe el número de WhatsApp del cliente (ej: 0414-1234567)', 'err'); $('#waTel')?.focus(); return; }
-    window.open(`https://wa.me/${n}?text=${encodeURIComponent(textoWA(v))}`, '_blank');
+    window.open(`https://api.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(textoWA(v))}`, '_blank');
     if (escrito) { // guardar el número en la factura para la próxima vez
       const c = { ...(v.cliente || { nombre: 'Consumidor final', doc: '' }), tel: escrito }; v.cliente = c;
       try { await DB.commit([{ op: 'update', c: 'ventas', id: v.id, data: { cliente: c } }]); } catch {}
@@ -1312,7 +1312,7 @@ const App = window.App = {
       if (!S.caja) ops.push({ op: 'set', c: 'cajas', id: S.dia, data: { dia: S.dia, estado: 'abierta', apertura: { usd: 0, bs: 0, ts, usuario: S.usuario, auto: true } } });
       await DB.commit(ops); closeModal(); toast('Abono registrado', 'ok');
       const cc = cliente(id); const tel = (cc.tel || '').replace(/\D/g, '').replace(/^0/, '58');
-      if (tel) openModal(`${mHead('Abono registrado')}<div class="p-5 text-sm"><p class="mb-3">${esc(c.nombre)} abonó <b>${fM(v, m.mon)}</b>. Saldo pendiente: <b>${fUSD(cc.deuda)}</b>.</p><a class="btn btn-y w-full" target="_blank" href="https://wa.me/${tel}?text=${encodeURIComponent(`*${S.tienda.nombre}*\nHola ${c.nombre}, recibimos tu abono de ${fM(v, m.mon)}.\nSaldo pendiente: $${fN(cc.deuda)} (Bs ${fN(cc.deuda * t)}).\n¡Gracias!`)}">${ic('mensaje')}Enviar comprobante por WhatsApp</a></div>`, 'sm:max-w-sm');
+      if (tel) openModal(`${mHead('Abono registrado')}<div class="p-5 text-sm"><p class="mb-3">${esc(c.nombre)} abonó <b>${fM(v, m.mon)}</b>. Saldo pendiente: <b>${fUSD(cc.deuda)}</b>.</p><a class="btn btn-y w-full" target="_blank" href="https://api.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(`*${S.tienda.nombre}*\nHola ${c.nombre}, recibimos tu abono de ${fM(v, m.mon)}.\nSaldo pendiente: $${fN(cc.deuda)} (Bs ${fN(cc.deuda * t)}).\n¡Gracias!`)}">${ic('mensaje')}Enviar comprobante por WhatsApp</a></div>`, 'sm:max-w-sm');
     };
   },
   async estadoCuenta(id) {
@@ -1321,7 +1321,7 @@ const App = window.App = {
     const l = (await DB.get('abonos', [['clienteId', '==', id]])).sort((a, b) => b.ts - a.ts);
     const tel = (c.tel || '').replace(/\D/g, '').replace(/^0/, '58');
     $('#ecBox').innerHTML = (l.length ? `<div class="max-h-[55vh] overflow-y-auto scroll-thin"><table class="tbl"><thead><tr><th>Fecha</th><th>Concepto</th><th class="text-right">Cargo $</th><th class="text-right">Abono $</th></tr></thead><tbody>${l.map(a => `<tr><td class="text-xs num">${fFechaHora(a.ts)}</td><td class="text-xs">${a.tipo === 'cargo' ? 'Compra fiada factura #' + esc(typeof a.numero === 'number' ? pad(a.numero) : a.numero) : a.tipo === 'abono' ? 'Abono ' + (MET[a.metodo]?.nombre || '') + ' ' + fM(a.monto, MET[a.metodo]?.mon) + (a.ref ? ' Ref ' + esc(a.ref) : '') : 'Anulación de factura'}</td><td class="text-right num text-red-600">${a.tipo !== 'abono' ? fN(a.usd) : ''}</td><td class="text-right num text-emerald-700">${a.tipo === 'abono' ? fN(a.usd) : ''}</td></tr>`).join('')}</tbody></table></div>` : vacio('Sin movimientos')) +
-      (tel && c.deuda > 0.009 ? `<a class="btn btn-y w-full mt-4" target="_blank" href="https://wa.me/${tel}?text=${encodeURIComponent(`*${S.tienda.nombre}*\nHola ${c.nombre}, te recordamos tu saldo pendiente: *$${fN(c.deuda)}* (Bs ${fN(c.deuda * tasaV())} a tasa de hoy).${S.tienda.pmTel ? `\nPago móvil: ${S.tienda.pmBanco} ${S.tienda.pmTel} ${S.tienda.pmCI}` : ''}\n¡Gracias!`)}">${ic('mensaje')}Recordar deuda por WhatsApp</a>` : '');
+      (tel && c.deuda > 0.009 ? `<a class="btn btn-y w-full mt-4" target="_blank" href="https://api.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(`*${S.tienda.nombre}*\nHola ${c.nombre}, te recordamos tu saldo pendiente: *$${fN(c.deuda)}* (Bs ${fN(c.deuda * tasaV())} a tasa de hoy).${S.tienda.pmTel ? `\nPago móvil: ${S.tienda.pmBanco} ${S.tienda.pmTel} ${S.tienda.pmCI}` : ''}\n¡Gracias!`)}">${ic('mensaje')}Recordar deuda por WhatsApp</a>` : '');
   },
 
   /* ---- Caja ---- */
