@@ -612,6 +612,7 @@ VIEWS.vender = {
           <div class="flex justify-between items-end"><span class="font-bold">TOTAL</span><span class="text-3xl font-extrabold">${fUSD(T.total)}</span></div>
           <div class="flex justify-between text-stone-700"><span class="text-xs">a tasa ${fN(t)}</span><span class="text-lg font-bold">${fBs(T.totalBs)}</span></div></div>
         <button class="btn btn-y w-full !py-3.5 !text-base" onclick="App.cobrar()" ${!S.cart.length || cajaCerrada() ? 'disabled' : ''}>${ic('caja_reg', 'w-5 h-5')}${S.editando ? 'Cobrar y guardar cambios' : 'Cobrar'}</button>
+        ${S.editando ? '' : `<button class="btn btn-wa w-full !py-2.5" onclick="App.cobrarWA()" ${!S.cart.length || cajaCerrada() ? 'disabled' : ''}>${ic('mensaje', 'w-5 h-5')}Cobrar por WhatsApp</button>${S.waPend ? `<div class="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5">${ic('ok', 'w-3.5 h-3.5')}Solicitud enviada al ${esc(S.waPend)}. Cuando pague, toca «Cobrar».</div>` : ''}`}
       </div>`;
     const bar = $('#posBar'); if (bar) { const n = S.cart.reduce((a, c) => a + c.cant, 0); bar.classList.toggle('hidden', !S.cart.length); bar.innerHTML = `<div class="flex gap-2 rounded-2xl bg-tinta p-2 shadow-xl"><button class="flex-1 text-left px-3 text-gata-200" onclick="document.getElementById('posCartWrap').scrollIntoView({behavior:'smooth'})"><div class="text-[11px] opacity-70">${fQ(n)} artículo(s) · ver la venta</div><div class="font-extrabold num">${fUSD(T.total)} · ${fBs(T.totalBs)}</div></button><button class="btn btn-y" onclick="App.cobrar()" ${cajaCerrada() ? 'disabled' : ''}>Cobrar</button></div>`; }
   }
@@ -865,6 +866,29 @@ function telWA(t) {
   return d.length >= 11 ? d : '';
 }
 const telBonito = d => d.startsWith('58') && d.length === 12 ? `0${d.slice(2, 5)}-${d.slice(5)}` : '+' + d;
+function textoCobroWA(nombre) {
+  const T = S.tienda, L = '━━━━━━━━━━━━━━━━━━', tz = tasaV(), X = totalesCarrito();
+  const bs = n => 'Bs ' + fN(n);
+  const nArt = X.items.reduce((a, i) => a + i.cant, 0);
+  const r = [`🛒✨ *${(T.nombre || 'La Gata').toUpperCase()}* ✨🛒`];
+  if (T.slogan) r.push(`_${T.slogan}_`);
+  r.push(L, `👋 ¡Hola${nombre ? ' ' + nombre : ''}! Este es el detalle de tu pedido:`, '', `🛍️ *TU PEDIDO* (${fQ(nArt)} artículo${nArt === 1 ? '' : 's'})`, '');
+  for (const i of X.items) r.push(`▫️ *${fQ(i.cant)} x ${i.p.nombre}*`, `      ${bs(i.p.precio * tz)} c/u  ➜  *${bs(i.tot * tz)}*`);
+  r.push(L);
+  if (X.desc) r.push(`🧮 Subtotal: ${bs(X.sub * tz)}`, `🏷️ Descuento: -${bs(X.desc * tz)} 🎉`);
+  r.push(`💰 *TOTAL A PAGAR: ${bs(X.totalBs)}*`, `💵 o en dólares: *$${fN(X.total)}*`, `📈 Tasa del día: ${fN(tz)} Bs/$ _(monto válido por hoy)_`, L);
+  if (T.pmTel) {
+    r.push('📲 *PAGA POR PAGO MÓVIL*');
+    if (T.pmBanco) r.push(`🏦 Banco: *${T.pmBanco}*`);
+    r.push(`📞 Teléfono: *${T.pmTel}*`);
+    if (T.pmCI) r.push(`🆔 C.I./RIF: *${T.pmCI}*`);
+    r.push(`💸 Monto exacto: *${bs(X.totalBs)}*`, L);
+  }
+  r.push('✅ Cuando pagues, envíanos por aquí el *capture* o el *número de referencia* y te mandamos tu factura. 🧾');
+  if (T.direccion) r.push(`📍 ${T.direccion}`);
+  r.push('', '🙏 ¡Gracias por preferirnos! 💛');
+  return r.join('\n');
+}
 function textoWA(v) {
   const T = S.tienda, L = '━━━━━━━━━━━━━━━━━━', t = v.tasa || 0;
   const ICW = { efectivo_usd: '💵', efectivo_bs: '💴', pago_movil: '📱', transferencia: '🏦', punto: '💳', zelle: '🌐', fiado: '📒' };
@@ -963,7 +987,7 @@ const App = window.App = {
   cant(i, d) { const it = S.cart[i]; const n = r3(it.cant + d); if (n <= 0) return App.quitar(i); const p = prod(it.id); if (d > 0 && !S.tienda.sinStock && n > disponible(it.id)) return toast('No hay suficiente (hay ' + fQ(disponible(it.id)) + ')', 'err'); it.cant = n; VIEWS.vender.cart(); VIEWS.vender.after(); },
   setCant(i, v) { const n = r3(parseNum(v)); if (n <= 0) return App.quitar(i); const p = prod(S.cart[i].id); if (!S.tienda.sinStock && n > disponible(S.cart[i].id)) { toast('No hay suficiente (hay ' + fQ(disponible(S.cart[i].id)) + ')', 'err'); } else S.cart[i].cant = n; VIEWS.vender.after(); },
   quitar(i) { S.cart.splice(i, 1); VIEWS.vender.after(); },
-  async vaciar() { if (await confirmar(S.editando ? '¿Cancelar la edición? La factura N° ' + esc(S.editando.numeroTxt) + ' queda como estaba.' : '¿Borrar todos los productos de la venta actual?', S.editando ? 'Cancelar edición' : 'Borrar todo')) { S.cart = []; S.desc = 0; S.cliente = null; S.editando = null; render(true); } },
+  async vaciar() { S.waPend = ''; S.waNom = ''; if (await confirmar(S.editando ? '¿Cancelar la edición? La factura N° ' + esc(S.editando.numeroTxt) + ' queda como estaba.' : '¿Borrar todos los productos de la venta actual?', S.editando ? 'Cancelar edición' : 'Borrar todo')) { S.cart = []; S.desc = 0; S.cliente = null; S.editando = null; render(true); } },
   async editarVenta(id) {
     const v = await App.buscarVenta(id); if (!v || v.estado === 'anulada') return;
     if (v.dia !== S.dia) return toast('Solo se pueden editar facturas de hoy. Las de otros días se pueden anular.', 'err');
@@ -991,7 +1015,7 @@ const App = window.App = {
     if (!tasaV()) { toast('Primero fija la tasa del día', 'err'); return App.modalTasa(); }
     const T = totalesCarrito(), t = tasaV(); if (!keep || !S.cobro) S.cobro = { lineas: [], vueltoMet: 'efectivo_bs' };
     const cl = S.cliente ? cliente(S.cliente) : null;
-    if (!S.cobro.cli) S.cobro.cli = { nombre: cl?.nombre || '', doc: cl?.doc || '', tel: cl?.tel || '' };
+    if (!S.cobro.cli) S.cobro.cli = { nombre: cl?.nombre || S.waNom || '', doc: cl?.doc || '', tel: cl?.tel || S.waPend || '' };
     const cd = S.cobro.cli;
     openModal(`${mHead(S.editando ? 'Cobrar factura editada' : 'Cobrar', (S.editando ? 'Reemplaza a la N° ' + esc(S.editando.numeroTxt) + ' · ' : '') + (cl ? 'Cliente: ' + esc(cl.nombre) : 'Sin cliente'))}<div class="p-5">
       <div class="grid grid-cols-2 gap-3 mb-5"><div class="rounded-2xl bg-gata-400 p-4"><div class="text-xs font-bold uppercase text-tinta/70">Total en $</div><div class="text-3xl font-extrabold num">${fUSD(T.total)}</div></div><div class="rounded-2xl bg-tinta text-gata-200 p-4"><div class="text-xs font-bold uppercase opacity-70">Total en Bs</div><div class="text-3xl font-extrabold num">${fN(T.totalBs)}</div><div class="text-[11px] opacity-70 num">tasa ${fN(t)}</div></div></div>
@@ -1079,7 +1103,7 @@ const App = window.App = {
         ops.push({ op: 'set', c: 'abonos', id: DB.newId('abonos'), data: { tipo: 'cargo', clienteId: cl.id, clienteNombre: cl.nombre, monto: fiado, metodo: 'fiado', usd: fiado, ventaId: id, numero, dia, ts, usuario: S.usuario } });
       }
       await DB.commit(ops);
-      const eraEdicion = !!ed; S.cart = []; S.desc = 0; S.cliente = null; S.busq = ''; S.cobro = null; S.editando = null;
+      const eraEdicion = !!ed; S.waPend = ''; S.waNom = ''; S.cart = []; S.desc = 0; S.cliente = null; S.busq = ''; S.cobro = null; S.editando = null;
       App.mostrarFactura({ ...venta, id }, true); if (eraEdicion) { toast('Factura editada: la anterior quedó anulada', 'ok'); render(true); }
       if (S.view === 'vender') { const b = $('#posBusq'); if (b) b.value = ''; VIEWS.vender.after(); }
     } catch (e) { console.error(e); toast(e.message || 'Error guardando la venta', 'err'); if (btn) { btn.disabled = false; btn.innerHTML = ic('ok', 'w-5 h-5') + 'Confirmar venta'; } }
@@ -1100,6 +1124,29 @@ const App = window.App = {
     App._ultima = v;
   },
   async buscarVenta(id) { return S.ventasHoy.find(v => v.id === id) || (S.ventasOtra || []).find(v => v.id === id) || (App._ultima?.id === id ? App._ultima : null) || await DB.getDoc('ventas', id); },
+  cobrarWA() {
+    if (!S.cart.length) return; if (cajaCerrada()) return toast('La caja de hoy está cerrada', 'err');
+    if (!tasaV()) { toast('Primero fija la tasa del día', 'err'); return App.modalTasa(); }
+    const cl = S.cliente ? cliente(S.cliente) : null; const X = totalesCarrito();
+    openModal(`${mHead('Cobrar por WhatsApp', 'Le envía al cliente su pedido, el total y los datos de pago móvil')}<div class="p-5">
+      <div class="grid grid-cols-2 gap-3 mb-4"><div class="rounded-2xl bg-gata-400 p-4"><div class="text-xs font-bold uppercase text-tinta/70">Total en Bs</div><div class="text-2xl font-extrabold num">${fN(X.totalBs)}</div></div><div class="rounded-2xl bg-tinta text-gata-200 p-4"><div class="text-xs font-bold uppercase opacity-70">Total en $</div><div class="text-2xl font-extrabold num">${fUSD(X.total)}</div></div></div>
+      <div class="grid sm:grid-cols-2 gap-2 mb-3"><div><label class="lbl">WhatsApp del cliente *</label><input class="inp num" id="cwTel" inputmode="tel" placeholder="0414-0000000" value="${esc(S.waPend || cl?.tel || '')}" autofocus></div>
+        <div><label class="lbl">Nombre (opcional)</label><input class="inp" id="cwNom" value="${esc(S.waNom || cl?.nombre || '')}" placeholder="Para saludarlo"></div></div>
+      ${S.tienda.pmTel ? '' : `<div class="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700 mb-3">No hay datos de pago móvil en Ajustes. El mensaje saldrá sin ellos.</div>`}
+      <details class="mb-4"><summary class="text-sm font-semibold cursor-pointer text-stone-600">Ver el mensaje que se enviará</summary><pre id="cwPrev" class="mt-2 whitespace-pre-wrap text-[12px] leading-snug bg-emerald-50 border border-emerald-200 rounded-xl p-3 max-h-64 overflow-y-auto scroll-thin font-sans"></pre></details>
+      <button class="btn btn-wa w-full !py-3 !text-base" id="cwBtn">${ic('mensaje', 'w-5 h-5')}Enviar solicitud de pago</button>
+      <p class="text-[11px] text-stone-500 mt-2">La venta todavía no se registra. Cuando el cliente pague, toca <b>Cobrar</b>, elige la forma de pago y pon la referencia: la factura le llegará a este mismo número.</p></div>`, 'sm:max-w-lg');
+    const prev = () => { $('#cwPrev').textContent = textoCobroWA($('#cwNom').value.trim()); };
+    $('#cwNom').oninput = prev; prev();
+    $('#cwBtn').onclick = () => {
+      const tel = $('#cwTel').value.trim(), n = telWA(tel);
+      if (!n) { toast('Escribe un WhatsApp válido (ej: 0414-1234567)', 'err'); return $('#cwTel').focus(); }
+      const nom = $('#cwNom').value.trim();
+      window.open(`https://api.whatsapp.com/send?phone=${n}&text=${encodeURIComponent(textoCobroWA(nom))}`, '_blank');
+      S.waPend = tel; S.waNom = nom; closeModal(); VIEWS.vender.cart();
+      toast('Solicitud enviada. Cuando pague, toca «Cobrar».', 'ok');
+    };
+  },
   async enviarWA(id) {
     const v = await App.buscarVenta(id); if (!v) return;
     const escrito = $('#waTel')?.value.trim();
