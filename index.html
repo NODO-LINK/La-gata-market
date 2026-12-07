@@ -655,8 +655,8 @@ VIEWS.inventario = {
     const l = S.productos.filter(p => (f === 'inactivo' ? p.activo === false : p.activo !== false) && (!S.inv.cat || (p.categoria || 'General') === S.inv.cat) && (!q || norm(p.nombre).includes(q)));
     $('#invTabla').innerHTML = l.length ? `<table class="tbl"><thead><tr><th>Producto</th><th>Categoría</th><th class="text-right">Costo $</th><th class="text-right">Precio $</th><th class="text-right">Precio Bs</th><th class="text-right">Ganancia</th><th class="text-right">Hay</th><th></th></tr></thead><tbody>
     ${l.map(p => { const mg = p.precio ? (p.precio - (p.costo || 0)) / p.precio * 100 : 0; return `<tr><td class="font-semibold">${esc(p.nombre)}${p.porPeso ? ' <span class="chip bg-gata-100 text-gata-800">por peso</span>' : ''}</td><td class="text-xs">${esc(p.categoria || 'General')}</td><td class="text-right num">${fN(p.costo)}</td><td class="text-right num font-semibold">${fN(p.precio)}</td><td class="text-right num text-stone-600">${fN(p.precio * t)}</td><td class="text-right num text-xs text-stone-600">${mg.toFixed(0)}%</td>
-      <td class="text-right num font-semibold whitespace-nowrap">${p.porPeso ? fCant(p.stock || 0, true) : fQ(p.stock || 0)}</td>
-      <td class="whitespace-nowrap text-right"><button class="btn btn-sm btn-w" onclick="App.editarProd('${p.id}')">${ic('editar', 'w-3.5 h-3.5')}Editar</button> <button class="btn btn-sm btn-w" onclick="App.ajustarStock('${p.id}')">${ic('contar', 'w-3.5 h-3.5')}Contar</button> <button class="btn btn-sm btn-w" onclick="App.kardex('${p.id}')">${ic('historial', 'w-3.5 h-3.5')}Historial</button></td></tr>`; }).join('')}</tbody></table>` : vacio(S.productos.length ? 'Ningún producto coincide con la búsqueda' : 'Agrega tu primer producto con «Nuevo producto»', 'paquete');
+      <td class="text-right whitespace-nowrap"><button class="num font-semibold rounded-lg px-2 py-1 hover:bg-gata-100 border border-transparent hover:border-gata-300" title="Cambiar la cantidad" onclick="App.ajustarStock('${p.id}')">${p.porPeso ? fCant(p.stock || 0, true) : fQ(r3(p.stock || 0))}</button></td>
+      <td class="whitespace-nowrap text-right"><button class="btn btn-sm btn-w" onclick="App.editarProd('${p.id}')">${ic('editar', 'w-3.5 h-3.5')}Editar</button> <button class="btn btn-sm btn-w" onclick="App.ajustarStock('${p.id}')">${ic('contar', 'w-3.5 h-3.5')}Cantidad</button> <button class="btn btn-sm btn-w" onclick="App.kardex('${p.id}')">${ic('historial', 'w-3.5 h-3.5')}Historial</button></td></tr>`; }).join('')}</tbody></table>` : vacio(S.productos.length ? 'Ningún producto coincide con la búsqueda' : 'Agrega tu primer producto con «Nuevo producto»', 'paquete');
   },
   refresh() { if (!$('#invTabla')) return render(true); this.after(); }
 };
@@ -1294,7 +1294,7 @@ const App = window.App = {
       <div><label class="lbl">Precio venta $ *</label><input class="inp num font-bold" name="precio" id="pfP" inputmode="decimal" value="${p.precio !== '' ? fN(p.precio) : ''}" required></div>
       <div><label class="lbl">Precio en Bs (tasa ${fN(t)})</label><input class="inp num" id="pfB" inputmode="decimal" value="${p.precio !== '' && t ? fN(p.precio * t) : ''}" ${t ? '' : 'disabled'}></div>
       <label class="col-span-2 flex items-start gap-3 rounded-xl border border-gata-200 bg-gata-50 p-3 text-sm cursor-pointer"><input type="checkbox" name="porPeso" id="pfPeso" class="mt-1" ${p.porPeso ? 'checked' : ''}><span><b>Se vende por peso</b> (queso, charcutería…)<br><span class="text-xs text-stone-500">El precio y el costo van <b>por kilo</b> y la cantidad en kg. Al vender se pregunta cuántos gramos.</span></span></label>
-      ${id ? '' : `<div class="col-span-2"><label class="lbl" id="pfStL">Stock inicial</label><input class="inp num" name="stock" inputmode="decimal" value="" placeholder="0"></div>`}
+      ${id ? `<div class="col-span-2"><label class="lbl">Cantidad en existencia${p.porPeso ? ' (en kg)' : ''}</label><input class="inp num !text-lg font-bold" name="stockEd" inputmode="decimal" value="${fQ(r3(p.stock || 0))}"><div class="text-[11px] text-stone-500 mt-1">Si la cambias, queda anotado en el historial del producto.</div></div>` : `<div class="col-span-2"><label class="lbl" id="pfStL">Cantidad inicial</label><input class="inp num" name="stock" inputmode="decimal" value="" placeholder="0"></div>`}
       ${id ? `<label class="col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" name="activo" ${p.activo !== false ? 'checked' : ''}> Producto activo (visible en ventas)</label>` : ''}
     </div><div class="flex justify-between gap-2 mt-5">${id ? `<button type="button" class="btn btn-r" onclick="App.borrarProd('${id}')">Eliminar</button>` : '<span></span>'}<div class="flex gap-2"><button type="button" class="btn btn-w" onclick="App.closeModal()">Cancelar</button><button class="btn btn-y">Guardar</button></div></div></form>`, 'sm:max-w-lg');
     const C = $('#pfC'), CB = $('#pfCB'), M = $('#pfM'), P = $('#pfP'), B = $('#pfB');
@@ -1313,7 +1313,17 @@ const App = window.App = {
       const d = { nombre: f.get('nombre').trim(), categoria: f.get('categoria').trim() || 'General', porPeso: !!f.get('porPeso'), costo: r6(costoX ?? parseNum(f.get('costo'))), precio: r6(precioX ?? parseNum(f.get('precio'))), actualizado: Date.now() };
       if (!d.nombre || !(d.precio > 0)) return toast('Nombre y precio son obligatorios', 'err');
       if (S.productos.some(x => norm(x.nombre) === norm(d.nombre) && x.id !== id)) return toast('Ya existe un producto con ese nombre', 'err');
-      if (id) { d.activo = !!f.get('activo'); await DB.commit([{ op: 'update', c: 'productos', id, data: d }]); toast('Producto actualizado', 'ok'); closeModal(); }
+      if (id) {
+        d.activo = !!f.get('activo');
+        const antes = prod(id)?.stock || 0, nueva = r6(parseNum(f.get('stockEd'))), dif = r6(nueva - antes);
+        const ops = [{ op: 'update', c: 'productos', id, data: d }];
+        if (Math.abs(dif) > 0.0005) {
+          if (!(await pedirPin('cambiar la cantidad'))) return;
+          d.stock = INC(dif);
+          ops.push({ op: 'set', c: 'movimientos', id: DB.newId('movimientos'), data: { productoId: id, nombre: d.nombre, tipo: 'ajuste', cant: dif, costo: d.costo, ref: `Cantidad cambiada en Editar: de ${fQ(r3(antes))} a ${fQ(r3(nueva))}`, ts: Date.now(), dia: S.dia, usuario: S.usuario } });
+        }
+        await DB.commit(ops); toast(Math.abs(dif) > 0.0005 ? 'Producto y cantidad actualizados' : 'Producto actualizado', 'ok'); closeModal();
+      }
       else {
         const nid = DB.newId('productos'); const st = r3(parseNum(f.get('stock'))); const ts = Date.now();
         const ops = [{ op: 'set', c: 'productos', id: nid, data: { ...d, stock: st, activo: true, creado: ts } }];
@@ -1330,15 +1340,15 @@ const App = window.App = {
   },
   async ajustarStock(id) {
     const p = prod(id); if (!(await pedirPin('ajustar inventario'))) return;
-    openModal(`${mHead('Ajuste por conteo físico', esc(p.nombre))}<form class="p-5" id="ajF"><div class="rounded-xl bg-gata-50 p-3 text-sm mb-4">Según el sistema hay: <b class="num">${p.porPeso ? fCant(p.stock || 0, true) + ' (escribe el conteo en kg)' : fQ(p.stock || 0)}</b></div>
-      <label class="lbl">Cantidad contada real</label><input id="ajC" class="inp !text-xl num mb-3" inputmode="decimal" autofocus><label class="lbl">Observación</label><input id="ajN" class="inp mb-2" placeholder="Conteo semanal"><div id="ajD" class="text-sm mb-4"></div>
-      <div class="flex justify-end gap-2"><button type="button" class="btn btn-w" onclick="App.closeModal()">Cancelar</button><button class="btn btn-y">Aplicar ajuste</button></div></form>`, 'sm:max-w-sm');
+    openModal(`${mHead('Cambiar cantidad', esc(p.nombre))}<form class="p-5" id="ajF"><div class="rounded-xl bg-gata-50 p-3 text-sm mb-4">Según el sistema hay: <b class="num">${p.porPeso ? fCant(p.stock || 0, true) + ' (escribe el conteo en kg)' : fQ(p.stock || 0)}</b></div>
+      <label class="lbl">Nueva cantidad${p.porPeso ? ' (en kg)' : ''}</label><input id="ajC" class="inp !text-xl num mb-3" inputmode="decimal" value="${fQ(r3(p.stock || 0))}" onfocus="this.select()" autofocus><label class="lbl">Observación</label><input id="ajN" class="inp mb-2" placeholder="Conteo semanal"><div id="ajD" class="text-sm mb-4"></div>
+      <div class="flex justify-end gap-2"><button type="button" class="btn btn-w" onclick="App.closeModal()">Cancelar</button><button class="btn btn-y">Guardar cantidad</button></div></form>`, 'sm:max-w-sm');
     $('#ajC').oninput = () => { const d = r3(parseNum($('#ajC').value) - (prod(id).stock || 0)); $('#ajD').innerHTML = $('#ajC').value ? `Diferencia: <b class="${d < 0 ? 'text-red-600' : 'text-emerald-700'} num">${d > 0 ? '+' : ''}${fQ(d)}</b> · valor ${fUSD(d * (p.costo || 0))}` : ''; };
     $('#ajF').onsubmit = async e => {
-      e.preventDefault(); if ($('#ajC').value.trim() === '') return; const d = r3(parseNum($('#ajC').value) - (prod(id).stock || 0)); if (!d) { closeModal(); return toast('Sin diferencia'); }
+      e.preventDefault(); if ($('#ajC').value.trim() === '') return; const d = r6(parseNum($('#ajC').value) - (prod(id).stock || 0)); if (Math.abs(d) < 0.0005) { closeModal(); return toast('La cantidad no cambió'); }
       const ts = Date.now();
-      await DB.commit([{ op: 'update', c: 'productos', id, data: { stock: INC(d) } }, { op: 'set', c: 'movimientos', id: DB.newId('movimientos'), data: { productoId: id, nombre: p.nombre, tipo: 'ajuste', cant: d, costo: p.costo || 0, ref: 'Conteo físico' + ($('#ajN').value ? ': ' + $('#ajN').value : ''), ts, dia: S.dia, usuario: S.usuario } }]);
-      closeModal(); toast('Stock ajustado', 'ok');
+      await DB.commit([{ op: 'update', c: 'productos', id, data: { stock: INC(d) } }, { op: 'set', c: 'movimientos', id: DB.newId('movimientos'), data: { productoId: id, nombre: p.nombre, tipo: 'ajuste', cant: d, costo: p.costo || 0, ref: 'Cambio de cantidad' + ($('#ajN').value ? ': ' + $('#ajN').value : ''), ts, dia: S.dia, usuario: S.usuario } }]);
+      closeModal(); toast('Cantidad actualizada', 'ok');
     };
   },
   async kardex(id) {
