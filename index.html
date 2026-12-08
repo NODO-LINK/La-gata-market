@@ -1778,22 +1778,28 @@ const Nodi = {
   },
   ciclo() {
     if (!this.siempre || this.corriendo) return;
-    const r = this.rec = this.nuevo(true); let tParcial = null;
+    const r = this.rec = this.nuevo(true); let tParcial = null, pend = null;
+    const resolver = (resto, idx, t) => { hechos.add(idx, t); clearTimeout(tParcial);
+      if (this.ambiguo(resto)) { clearTimeout(pend?.timer); pend = { resto, ts: Date.now(), timer: setTimeout(() => { const r0 = pend; pend = null; if (r0) this.responder(r0.resto); }, 1300) }; return; }
+      this.responder(resto); };
     // Pregunta ya respondida: misma ranura y la frase es la misma que se va completando (Android reutiliza ranuras)
     const hechos = new Map(); const nn = x => norm(x).replace(/[^a-z0-9ñ ]/g, '').trim();
     hechos.has = (idx, t) => { const h = Map.prototype.get.call(hechos, idx); if (!h) return false; const a = nn(t), b = h.t; return Date.now() - h.ts < 6000 && (a.startsWith(b) || b.startsWith(a)); };
     hechos.add = (idx, t) => Map.prototype.set.call(hechos, idx, { t: nn(t), ts: Date.now() });
     const atender = (t, idx, final) => {
       if (hechos.has(idx, t)) return;
+      // el teléfono partió la frase ("qué cuesta el arroz" + "Mary"): juntar con la pregunta pendiente
+      if (pend && !this.WAKE.test(t) && Date.now() - pend.ts < 1800) { if (!final) return; clearTimeout(pend.timer); const comb = pend.resto + ' ' + t; pend = null; hechos.add(idx, t); return this.responder(comb); }
       if (this.CALLA.test(norm(t)) && (this.hablando || this.WAKE.test(t))) { hechos.add(idx, t); return this.callar(); }
       if ((this.hablando || Date.now() - (this.finHabla || 0) < 500) && !this.WAKE.test(t)) return; // no escucharse a sí misma
       if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); const m0 = t.match(this.WAKE); return this.responder(m0 ? t.slice(m0.index + m0[0].length).trim() || t : t); }
       const m = t.match(this.WAKE); if (!m) return;
+      if (pend && final) { clearTimeout(pend.timer); pend = null; } // nueva pregunta: olvidar la que estaba esperando
       if (this._tinIdx !== idx + ':' + (this.ultimoInicio || 0)) { this._tinIdx = idx + ':' + (this.ultimoInicio || 0); this.tin(); }
       const resto = t.slice(m.index + m[0].length).trim();
       if (resto.length > 2) {
         // ¿ya se entiende la pregunta? responder sin esperar el silencio final
-        if (final) { hechos.add(idx, t); clearTimeout(tParcial); return this.responder(resto); }
+        if (final) return resolver(resto, idx, t);
         if (this.entiende(resto)) { clearTimeout(tParcial); tParcial = setTimeout(() => { if (!hechos.has(idx, t)) { hechos.add(idx, t); this.responder(resto); } }, 350); }
       } else if (final) { hechos.add(idx, t); this.esperando = true; this.decir(this.al(['¿Dime?', '¿Sí? Dime.', 'Aquí estoy, dime.'])); this.timer = setTimeout(() => this.esperando = false, 9000); }
     };
@@ -1817,7 +1823,9 @@ const Nodi = {
     return mejor;
   },
   puntaje(t) { const l = this.buscar(t, true); return l.length ? l[0]._h * 10 - Math.min(l.length, 9) : 0; },
-  entiende(t) { const n = norm(t); if (/\b(mas|menos|entre|dividido|por ciento|vuelto|agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|borra|cancela|suma|resta|multiplica|convierte)\b|[+*/x-]/.test(n)) return false; return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length > 0; },
+  entiende(t) { const n = norm(t); if (/\b(mas|menos|entre|dividido|por ciento|vuelto|agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|borra|cancela|suma|resta|multiplica|convierte)\b|[+*/x-]/.test(n)) return false; return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length === 1; },
+  // ¿la pregunta nombra varios productos posibles? (entonces conviene esperar el resto del nombre)
+  ambiguo(t) { const n = norm(t); if (this.calcular(t) || /\b(vuelto|ayuda|hora|dia|vendido|vendimos|debe|deben|acabando|agotado|borra|cancela|cuanto va|total|cobra)\b/.test(n)) return false; return this.buscar(n).length > 1; },
   CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
   callar() { this.turno = (this.turno || 0) + 1; try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
