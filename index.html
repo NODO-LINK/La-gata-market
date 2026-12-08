@@ -64,6 +64,8 @@ tailwind.config = { theme: { extend: {
   #printArea.medir { display:block !important; position:absolute; left:-10000px; top:0; }
   #nodiBtn.escucha { background:#16A34A; color:#fff; animation: nodiPulso 1.8s infinite; }
   #nodiBtn.oye { background:#DC2626; color:#fff; }
+  #nodiBtn.charla { box-shadow:0 0 0 4px rgba(22,163,74,.55); animation: charla 1.4s ease-in-out infinite; }
+  @keyframes charla { 50% { box-shadow:0 0 0 8px rgba(22,163,74,.15); } }
   @keyframes nodiPulso { 0% { box-shadow:0 0 0 0 rgba(22,163,74,.55); } 70% { box-shadow:0 0 0 8px rgba(22,163,74,0); } 100% { box-shadow:0 0 0 0 rgba(22,163,74,0); } }
   @media print {
     html, body { margin:0 !important; padding:0 !important; background:#fff !important; }
@@ -1812,7 +1814,8 @@ const Nodi = {
       if (this.CALLA.test(norm(t)) && (this.hablando || this.WAKE.test(t))) { hechos.add(idx, t); return this.callar(); }
       if ((this.hablando || Date.now() - (this.finHabla || 0) < 500) && !this.WAKE.test(t)) return; // no escucharse a sí misma
       if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); const m0 = t.match(this.WAKE); return this.responder(m0 ? t.slice(m0.index + m0[0].length).trim() || t : t); }
-      const m = t.match(this.WAKE); if (!m) return;
+      const m = t.match(this.WAKE);
+      if (!m) { if (final && Date.now() < (this.charla || 0)) { const q = this.seguimiento(this.mejorAlt(this._alts || [t])); if (q) { hechos.add(idx, t); if (q === '__calla') return this.cerrarCharla(); return this.responder(q); } } return; }
       if (pend && final) { clearTimeout(pend.timer); pend = null; } // nueva pregunta: olvidar la que estaba esperando
       if (this._tinIdx !== idx + ':' + (this.ultimoInicio || 0)) { this._tinIdx = idx + ':' + (this.ultimoInicio || 0); this.tin(); }
       const resto = t.slice(m.index + m[0].length).trim();
@@ -1848,7 +1851,25 @@ const Nodi = {
   // ¿la pregunta nombra varios productos posibles? (entonces conviene esperar el resto del nombre)
   ambiguo(t) { const n = norm(t); if (this.calcular(t) || /\b(vuelto|ayuda|hora|dia|vendido|vendimos|debe|deben|acabando|agotado|borra|cancela|cuanto va|total|cobra)\b/.test(n)) return false; return this.buscar(n).length > 1; },
   CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
-  callar() { this.turno = (this.turno || 0) + 1; try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
+  // conversación: tras una respuesta, 12 s para seguir preguntando sin decir «Nodi» («¿y el arroz?»)
+  abrirVentana() { if (!this.siempre) return; this.charla = Date.now() + 12000; $('#nodiBtn').classList.add('charla'); clearTimeout(this.tCharla); this.tCharla = setTimeout(() => this.cerrarCharla(), 12000); },
+  cerrarCharla() { this.charla = 0; clearTimeout(this.tCharla); $('#nodiBtn')?.classList.remove('charla'); },
+  // ¿lo que dijeron sin «Nodi» es una pregunta de seguimiento? (si es conversación con un cliente, se ignora)
+  seguimiento(t) {
+    let q = norm(t).replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (this.CALLA.test(q) || /^(gracias|listo|ya|nada|eso es todo|ok|dale|chevere)$/.test(q)) return '__calla';
+    q = q.replace(/^(y|e|ahora|entonces|tambien|otra cosa)\s+/, '').replace(/^(que tal|y que tal)\s+/, '').trim();
+    if (!q || q.split(' ').length > 9) return null;
+    if (this.calcular(q)) return q;
+    if (/^(agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|cuanto va|vuelto|me pago|cuanto le doy)\b/.test(q)) return q;
+    if (/\b(dolar|tasa|bcv)\b/.test(q) && q.split(' ').length <= 5) return q;
+    if (!this.buscar(q).length) return null;
+    // «¿y el arroz?» → misma clase de pregunta que la anterior
+    const tieneIntento = /\b(cuesta|cuestan|vale|valen|precio|sale|salen|hay|queda|quedan|cuantos|cuantas|tenemos|son)\b/.test(q);
+    if (!tieneIntento && this.ultIntento === 'stock') return 'cuantos quedan de ' + q;
+    return q;
+  },
+  callar() { this.cerrarCharla(); this.turno = (this.turno || 0) + 1; try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
   vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend && !Nodi.pausaVoz) Nodi.ciclo(); } catch {} }, 2500),
   VOZ_URL: 'https://guajiranetwork.ve/nodi/tts?t=',
@@ -1874,7 +1895,7 @@ const Nodi = {
   async decir(txt) {
     const a = this.reproductor(); try { a.pause(); } catch {}
     const android = /Android/i.test(navigator.userAgent); // Android baja el volumen con el micrófono abierto (en iPhone no se pausa: Safari no deja reabrirlo sin un toque)
-    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); if (this.pausaVoz) { this.pausaVoz = false; setTimeout(() => this.ciclo(), 120); } };
+    this.hablando = true; const fin = () => { this.hablando = false; if (this.abrirCharla) { this.abrirCharla = false; this.abrirVentana(); } this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); if (this.pausaVoz) { this.pausaVoz = false; setTimeout(() => this.ciclo(), 120); } };
     if (android && this.siempre) { this.pausaVoz = true; try { this.rec && this.rec.abort(); } catch {} }
     clearTimeout(this.tVoz); this.tVoz = setTimeout(fin, 15000);
     const url = this.VOZ_URL + encodeURIComponent(txt), mi = this.turno = (this.turno || 0) + 1;
@@ -2122,6 +2143,7 @@ const Nodi = {
     const t = norm(texto), tz = tasaV();
     const out = (habla, html) => { this.ultimo = habla; this.registrar(texto, habla); this.decir(habla); if (conPanel && $('#nodiRes')) this.panel(texto, habla, html); else this.burbuja(texto, habla, html); };
     if (this.CALLA.test(t)) return this.callar();
+    this.abrirCharla = true; // después de responder, seguir atenta unos segundos sin que digan «Nodi»
     if (this.comandos(texto, out)) return;
     if (/\b(dolar|tasa|cambio|bcv)\b/.test(t) && !this.buscar(t.replace(/\b(dolar|tasa|cambio|bcv|dolares)\b/g, '')).length)
       return out(tz ? this.al([`El dólar está hoy en ${String(tz).replace('.', ' con ')} bolívares.`, `La tasa de hoy: ${String(tz).replace('.', ' con ')} bolívares por dólar.`]) : 'Todavía no han puesto la tasa de hoy. Pónganla arriba, en el botón de la tasa.', '');
@@ -2130,6 +2152,7 @@ const Nodi = {
     for (const [w, v] of Object.entries(this.NUM)) if (new RegExp('\\b' + w + '\\b').test(t)) { cant = v; break; }
     const quiereStock = /\b(hay|queda|quedan|quedaran|existencia|inventario|tenemos|cuantos|cuantas)\b/.test(t) && !/\b(cuesta|cuestan|vale|valen|precio|sale|salen|son)\b/.test(t);
     const l = this.buscar(t);
+    this.ultIntento = quiereStock ? 'stock' : 'precio';
     if (!l.length) return out(this.al(['Ay, eso no lo tengo anotado. ¿Me lo repites?', 'No lo consigo en el inventario. Dímelo de otra forma.', 'Ese producto no aparece en el sistema.']), `<div class="text-center text-stone-500">No encontré «${esc(texto)}» en el inventario.</div>`);
     const L = l.slice(0, 3), A = this.al, nom = p => this.hablarNombre(p.nombre), precio = p => this.bs(p.precio * tz) + (p.porPeso ? ' el kilo' : '');
     let habla;
