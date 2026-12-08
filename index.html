@@ -1735,8 +1735,9 @@ const Nodi = {
     const pref = localStorage.getItem('lagata_nodi_siempre');
     const on = pref === '1' || (pref === null && MODO_TEL());
     // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
-    const despertar = () => { this.permisoPend = false; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
+    const despertar = () => { this.permisoPend = false; this.desbloquear(); if (this.siempre && !this.corriendo) this.ciclo(); };
     document.addEventListener('pointerdown', despertar, { once: true, capture: true });
+    setInterval(() => { try { this.precalentar(); } catch {} }, 20000); setTimeout(() => this.precalentar(), 6000);
     if (on) this.activarSiempre(true, true);
     // si la pantalla vuelve a estar visible, retomar la escucha
     document.addEventListener('visibilitychange', () => { if (!document.hidden && this.siempre && !this.corriendo) this.ciclo(); });
@@ -1746,7 +1747,7 @@ const Nodi = {
   },
   escucharUnaVez() {
     if (this.rec) try { this.rec.abort(); } catch {}
-    speechSynthesis.cancel();
+    this.callar();
     const r = this.rec = this.nuevo(false); let final = '';
     openModal(`${mHead('Nodi te escucha…', 'Pregunta por ejemplo: «¿cuánto cuesta el arroz?» o «¿cuántas harinas quedan?»')}<div class="p-6 text-center"><div class="mx-auto w-20 h-20 rounded-full bg-red-600 text-white flex items-center justify-center animate-pulse">${ic('mensaje', 'w-9 h-9')}</div><div id="nodiTxt" class="mt-4 text-lg font-semibold min-h-[1.5em] text-stone-700"></div><div id="nodiRes" class="mt-3 text-left"></div></div>`, 'sm:max-w-md');
     $('#nodiBtn').classList.add('oye');
@@ -1800,42 +1801,65 @@ const Nodi = {
   // respuesta anticipada solo para consultas simples (precio, existencia, tasa); cuentas y la venta esperan la frase completa
   entiende(t) { const n = norm(t); if (/\b(mas|menos|entre|dividido|por ciento|vuelto|agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|borra|cancela|suma|resta|multiplica|convierte)\b|[+*/x-]/.test(n)) return false; return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length > 0; },
   CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
-  callar() { try { this.audio && this.audio.pause(); } catch {} try { speechSynthesis.cancel(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
+  callar() { try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
   vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend) Nodi.ciclo(); } catch {} }, 2500),
   VOZ_URL: 'https://guajiranetwork.ve/nodi/tts?t=',
   audio: null,
+  player: null,
+  SILENCIO: 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=',
+  reproductor() {
+    if (!this.player) { this.player = new Audio(); this.player.preload = 'auto'; }
+    return this.player;
+  },
+  desbloquear() { const a = this.reproductor(); try { a.src = this.SILENCIO; a.play().then(() => a.pause()).catch(() => {}); } catch {} },
   decir(txt) {
-    try { this.audio && this.audio.pause(); } catch {} try { speechSynthesis.cancel(); } catch {}
-    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); };
-    const respaldo = () => {
-      if (!window.speechSynthesis) return fin();
-      const u = new SpeechSynthesisUtterance(txt); u.lang = 'es-VE'; u.rate = 1.05;
-      const vs = speechSynthesis.getVoices(); u.voice = vs.find(v => /es[-_]VE/i.test(v.lang)) || vs.find(v => /es[-_](US|MX|CO|419)/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang)) || null;
-      u.onend = u.onerror = fin; speechSynthesis.speak(u);
-    };
-    if (!navigator.onLine) return respaldo();
-    const a = this.audio = new Audio(this.VOZ_URL + encodeURIComponent(txt)); let ok = false;
-    const t = setTimeout(() => { if (!ok) { try { a.pause(); } catch {} respaldo(); } }, 2500);
-    a.onplaying = () => { ok = true; clearTimeout(t); };
-    a.onended = fin; a.onerror = () => { clearTimeout(t); if (!ok) respaldo(); else fin(); };
-    a.play().catch(() => { clearTimeout(t); if (!ok) respaldo(); });
+    const a = this.reproductor(); try { a.pause(); } catch {}
+    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); };
+    clearTimeout(this.tVoz); this.tVoz = setTimeout(fin, 15000);
+    a.onended = fin; a.onerror = fin;
+    a.src = this.VOZ_URL + encodeURIComponent(txt);
+    a.play().catch(fin);  // si no se puede sonar, la respuesta igual queda escrita en la burbuja
+  },
+  // frase fija para cada precio: así el servidor la tiene lista y responde al instante
+  frasePrecio(p, tz) { return `${this.hablarNombre(p.nombre)} está en ${this.bs(p.precio * tz)}${p.porPeso ? ' el kilo' : ''}.`; },
+  async precalentar() {
+    const tz = tasaV(); if (!tz || !this.siempre || this.calentando) return;
+    const clave = 'nodi_pre_' + S.dia + '_' + tz + '_' + S.productos.length; if (localStorage.getItem('nodi_pre') === clave) return;
+    this.calentando = true;
+    const frases = ['¿Dime?', '¿Sí? Dime.', 'Aquí estoy, dime.', 'La venta está vacía todavía.', 'Ay, eso no lo tengo anotado. ¿Me lo repites?', ...S.productos.filter(p => p.activo !== false).map(p => this.frasePrecio(p, tz))];
+    for (const f of frases) {
+      if (document.hidden || tasaV() !== tz) break;
+      try { await fetch(this.VOZ_URL + encodeURIComponent(f), { mode: 'no-cors', cache: 'no-store' }); } catch {}
+      await sleep(200);
+    }
+    if (tasaV() === tz && !document.hidden) localStorage.setItem('nodi_pre', clave);
+    this.calentando = false;
   },
   // ---- entender la pregunta ----
   NUM: { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, quince: 15, veinte: 20, media: 0.5, medio: 0.5 },
-  STOP: new Set('nodi nody el la los las lo de del al a un una unos unas que cuanto cuanta cuantos cuantas cuesta cuestan vale valen sale salen precio precios es son esta estan hay queda quedan tenemos tienes tiene me dime dice decir por favor y o con en para cual cuales ahi oye mira eso esa ese esto este esta como bueno ok sabes la le les se su sus mi mis tu kilo kilos gramos litro litros unidad unidades paquete'.split(' ')),
+  STOP: new Set('nodi nody el la los las lo de del al a un una unos unas que cuanto cuanta cuantos cuantas cuesta cuestan vale valen sale salen precio precios es son esta estan hay queda quedan tenemos tienes tiene me dime dice decir por favor y o con en para cual cuales ahi oye mira eso esa ese esto este esta como agrega agregame agregar anade anademe pon ponme poner mete metele anota anotame carga cargame vende vendeme quita quitale saca sacale elimina borra cobra cobrale dame deme bueno ok sabes la le les se su sus mi mis tu kilo kilos gramos litro litros unidad unidades paquete'.split(' ')),
   raiz: w => w.replace(/(es|s)$/, ''),
   buscar(t) {
-    const toks = norm(t).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(w => w && !this.STOP.has(w) && !this.NUM[w] && !/^\d+$/.test(w));
+    const toks = [...new Set(norm(t).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(w => w && w.length >= 3 && !this.STOP.has(w) && !this.NUM[w] && !this.PAL?.[w] && !/^\d+$/.test(w)).map(this.raiz))];
     if (!toks.length) return [];
     const res = [];
     for (const p of S.productos.filter(p => p.activo !== false)) {
       const nw = norm(p.nombre).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(Boolean).map(this.raiz);
-      let sc = 0; for (const q of toks.map(this.raiz)) { if (q.length < 2) continue; if (nw.some(w => w === q)) sc += 3; else if (nw.some(w => w.startsWith(q) || (q.length >= 4 && q.startsWith(w) && w.length >= 4))) sc += 2; }
-      if (sc) res.push({ p, sc });
+      let sc = 0, hits = 0;
+      for (const q of toks) {
+        if (nw.some(w => w === q)) { sc += 3; hits++; }
+        else if (nw.some(w => (w.startsWith(q) && q.length >= 3) || (q.length >= 4 && w.length >= 4 && q.startsWith(w)))) { sc += 2; hits++; }
+      }
+      const nombre = nw.join(' '), frase = toks.join(' ');
+      if (hits) res.push({ p, sc, hits, largo: nw.length, seguida: toks.length > 1 && nombre.includes(frase), empieza: nw[0] === toks[0] || nw[0].startsWith(toks[0]) });
     }
-    const max = Math.max(0, ...res.map(r => r.sc));
-    return res.filter(r => r.sc === max).sort((a, b) => a.p.nombre.localeCompare(b.p.nombre)).map(r => r.p);
+    if (!res.length) return [];
+    const maxH = Math.max(...res.map(r => r.hits)), maxS = Math.max(...res.filter(r => r.hits === maxH).map(r => r.sc));
+    let mej = res.filter(r => r.hits === maxH && r.sc === maxS);
+    if (mej.some(r => r.seguida)) mej = mej.filter(r => r.seguida);
+    if (mej.length > 1 && mej.some(r => r.empieza)) mej = mej.filter(r => r.empieza);
+    return mej.sort((a, b) => a.largo - b.largo || a.p.nombre.localeCompare(b.p.nombre)).map(r => r.p);
   },
   hablarNombre: n => n.replace(/(\d)\s*kg\b/gi, '$1 kilo').replace(/(\d)\s*g\b/gi, '$1 gramos').replace(/(\d)\s*ml\b/gi, '$1 mililitros').replace(/(\d+(?:[.,]\d+)?)\s*(lt|l)\b/gi, (m, n) => n + (n === '1' ? ' litro' : ' litros')).replace(/(\d)\s*x\s*(\d)/gi, '$1 por $2').replace(/\b1\/2\b/g, 'medio'),
   bs: n => Math.round(n) + ' bolívares',
@@ -1941,7 +1965,7 @@ const Nodi = {
     if (/\b(cuanto va|cuanto llevo|cuanto llevamos|total de la (venta|cuenta)|cuanto es todo|cuanto es la cuenta|la cuenta|el total|cuanto debo cobrar)\b/.test(t) && !this.calcular(t)) {
       if (!S.cart.length) return out('La venta está vacía todavía.', ''), true;
       const T = carrito(), n = S.cart.reduce((a, c) => a + ((prod(c.id) || c.snap).porPeso ? 1 : c.cant), 0);
-      return out(`Van ${this.num(n)} artículo${n === 1 ? '' : 's'}: ${this.bs(T.totalBs)}, o ${this.usd(T.total)}.`, ''), true;
+      return out(`${n === 1 ? 'Va' : 'Van'} ${this.num(n)} artículo${n === 1 ? '' : 's'}: ${this.bs(T.totalBs)}, o ${this.usd(T.total)}.`, ''), true;
     }
     if (/^(cobra|cobrale|cobrar|a cobrar)\b/.test(t)) { if (!S.cart.length) return out('No hay nada en la venta para cobrar.', ''), true; if (S.view !== 'vender') location.hash = 'vender'; setTimeout(() => App.cobrar(), 300); return out(`Son ${this.bs(carrito().totalBs)}. ¿Cómo va a pagar?`, ''), true; }
 
@@ -2002,15 +2026,15 @@ const Nodi = {
     const quiereStock = /\b(hay|queda|quedan|quedaran|existencia|inventario|tenemos|cuantos|cuantas)\b/.test(t) && !/\b(cuesta|cuestan|vale|valen|precio|sale|salen|son)\b/.test(t);
     const l = this.buscar(t);
     if (!l.length) return out(this.al(['Ay, eso no lo tengo anotado. ¿Me lo repites?', 'No lo consigo en el inventario. Dímelo de otra forma.', 'Ese producto no aparece en el sistema.']), `<div class="text-center text-stone-500">No encontré «${esc(texto)}» en el inventario.</div>`);
-    const L = l.slice(0, 4), A = this.al, nom = p => this.hablarNombre(p.nombre), precio = p => this.bs(p.precio * tz) + (p.porPeso ? ' el kilo' : '');
+    const L = l.slice(0, 3), A = this.al, nom = p => this.hablarNombre(p.nombre), precio = p => this.bs(p.precio * tz) + (p.porPeso ? ' el kilo' : '');
     let habla;
     if (quiereStock) habla = L.map(p => (p.stock || 0) > 0
       ? A([`De ${nom(p)} nos quedan ${p.porPeso ? String(r3(p.stock)).replace('.', ' coma ') + ' kilos' : fQ(p.stock)}.`, `Quedan ${p.porPeso ? String(r3(p.stock)).replace('.', ' coma ') + ' kilos' : fQ(p.stock)} de ${nom(p)}.`])
       : A([`Uy, ${nom(p)} se nos acabó.`, `De ${nom(p)} no queda nada, hay que reponer.`])).join(' ');
     else if (cant && cant !== 1 && L.length === 1) { const p = L[0], tot = cant * p.precio; habla = A([`${p.porPeso ? String(cant).replace('.', ' coma ') + ' kilos' : cant} de ${nom(p)} te salen en ${this.bs(tot * tz)}.`, `Serían ${this.bs(tot * tz)} por ${p.porPeso ? String(cant).replace('.', ' coma ') + ' kilos' : cant} de ${nom(p)}.`]); }
-    else if (L.length === 1) { const p = L[0]; habla = A([`${nom(p)} está en ${precio(p)}.`, `${nom(p)} te sale en ${precio(p)}.`, `Mira, ${nom(p)}: ${precio(p)}.`, `${nom(p)} cuesta ${precio(p)}.`]); }
-    else habla = A(['Tengo varios. ', 'Hay varias opciones. ', '']) + L.map(p => `${nom(p)}, ${precio(p)}`).join('. ') + '.';
-    if (l.length > 4) habla += ` Y ${l.length - 4} más en la pantalla.`;
+    else if (L.length === 1) habla = this.frasePrecio(L[0], tz);
+    else habla = (l.length > 3 ? `Tengo ${l.length} opciones. ` : '') + l.slice(0, 3).map(p => `${nom(p)}, ${precio(p)}`).join('. ') + '.';
+    if (l.length > 3) habla += ' Los demás están en la pantalla.';
     const html = `<div class="space-y-2">${l.slice(0, 8).map(p => `<div class="rounded-xl border border-stone-200 p-3 flex items-center gap-3"><div class="flex-1 min-w-0"><div class="font-semibold leading-tight">${esc(p.nombre)}</div><div class="num text-sm"><b>${fBs(p.precio * tz)}</b>${p.porPeso ? '/kg' : ''} · ${fUSD(p.precio)}</div><div class="text-xs text-stone-500">Hay ${p.porPeso ? fCant(p.stock || 0, true) : fQ(r3(p.stock || 0))}</div></div><button class="btn btn-sm btn-y" onclick="App.nodiAgregar('${p.id}')">${ic('carrito', 'w-3.5 h-3.5')}Vender</button></div>`).join('')}</div>`;
     out(habla, html);
   },
