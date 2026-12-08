@@ -1735,7 +1735,7 @@ const Nodi = {
     const pref = localStorage.getItem('lagata_nodi_siempre');
     const on = pref === '1' || (pref === null && MODO_TEL());
     // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
-    const despertar = () => { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
+    const despertar = () => { this.permisoPend = false; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
     document.addEventListener('pointerdown', despertar, { once: true, capture: true });
     if (on) this.activarSiempre(true, true);
     // si la pantalla vuelve a estar visible, retomar la escucha
@@ -1771,30 +1771,51 @@ const Nodi = {
     this.ciclo();
   },
   ciclo() {
-    if (!this.siempre || this.hablando || this.corriendo) return;
-    const r = this.rec = this.nuevo(true);
-    r.onresult = e => {
-      const x = e.results[e.results.length - 1]; if (!x.isFinal) return;
-      const t = x[0].transcript.trim(); if (!t) return;
-      if (this.esperando) { this.esperando = false; clearTimeout(this.timer); return this.responder(t); }
+    if (!this.siempre || this.corriendo) return;
+    const r = this.rec = this.nuevo(true); let tParcial = null;
+    // Pregunta ya respondida: misma ranura y la frase es la misma que se va completando (Android reutiliza ranuras)
+    const hechos = new Map(); const nn = x => norm(x).replace(/[^a-z0-9ñ ]/g, '').trim();
+    hechos.has = (idx, t) => { const h = Map.prototype.get.call(hechos, idx); if (!h) return false; const a = nn(t), b = h.t; return Date.now() - h.ts < 6000 && (a.startsWith(b) || b.startsWith(a)); };
+    hechos.add = (idx, t) => Map.prototype.set.call(hechos, idx, { t: nn(t), ts: Date.now() });
+    const atender = (t, idx, final) => {
+      if (hechos.has(idx, t)) return;
+      if ((this.hablando || Date.now() - (this.finHabla || 0) < 500) && !this.WAKE.test(t)) return; // no escucharse a sí misma
+      if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); return this.responder(t); }
       const m = t.match(this.WAKE); if (!m) return;
       const resto = t.slice(m.index + m[0].length).trim();
-      if (resto.length > 2) this.responder(resto);
-      else { this.esperando = true; this.decir('¿Dime?'); this.timer = setTimeout(() => this.esperando = false, 9000); }
+      if (resto.length > 2) {
+        // ¿ya se entiende la pregunta? responder sin esperar el silencio final
+        if (final) { hechos.add(idx, t); clearTimeout(tParcial); return this.responder(resto); }
+        if (this.entiende(resto)) { clearTimeout(tParcial); tParcial = setTimeout(() => { if (!hechos.has(idx, t)) { hechos.add(idx, t); this.responder(resto); } }, 480); }
+      } else if (final) { hechos.add(idx, t); this.esperando = true; this.decir(this.al(['¿Dime?', '¿Sí? Dime.', 'Aquí estoy, dime.'])); this.timer = setTimeout(() => this.esperando = false, 9000); }
     };
+    r.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) { const t = e.results[i][0].transcript.trim(); if (t) atender(t, i, e.results[i].isFinal); } };
     r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; } };
-    r.onstart = () => { this.corriendo = true; };
-    r.onend = () => { this.corriendo = false; if (this.siempre && !this.hablando && !document.hidden) setTimeout(() => this.ciclo(), 300); };
+    r.onstart = () => { this.corriendo = true; this.permisoPend = false; this.ultimoInicio = Date.now(); };
+    r.onend = () => { this.corriendo = false; if (this.siempre && !document.hidden) setTimeout(() => this.ciclo(), 150); };
     try { r.start(); } catch {}
   },
+  // ¿la frase ya trae algo que se pueda responder?
+  entiende(t) { const n = norm(t); return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length > 0; },
+  al: l => l[Math.floor(Math.random() * l.length)],
+  vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend) Nodi.ciclo(); } catch {} }, 2500),
+  VOZ_URL: 'https://guajiranetwork.ve/nodi/tts?t=',
+  audio: null,
   decir(txt) {
-    if (!window.speechSynthesis) return;
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(txt); u.lang = 'es-VE'; u.rate = 1.03;
-    const vs = speechSynthesis.getVoices(); u.voice = vs.find(v => /es[-_]VE/i.test(v.lang)) || vs.find(v => /es[-_](US|MX|CO|419)/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang)) || null;
-    this.hablando = true; try { this.rec && this.siempre && this.rec.abort(); } catch {}
-    u.onend = u.onerror = () => { this.hablando = false; if (this.siempre) setTimeout(() => this.ciclo(), 300); };
-    speechSynthesis.speak(u);
+    try { this.audio && this.audio.pause(); } catch {} try { speechSynthesis.cancel(); } catch {}
+    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); };
+    const respaldo = () => {
+      if (!window.speechSynthesis) return fin();
+      const u = new SpeechSynthesisUtterance(txt); u.lang = 'es-VE'; u.rate = 1.05;
+      const vs = speechSynthesis.getVoices(); u.voice = vs.find(v => /es[-_]VE/i.test(v.lang)) || vs.find(v => /es[-_](US|MX|CO|419)/i.test(v.lang)) || vs.find(v => /^es/i.test(v.lang)) || null;
+      u.onend = u.onerror = fin; speechSynthesis.speak(u);
+    };
+    if (!navigator.onLine) return respaldo();
+    const a = this.audio = new Audio(this.VOZ_URL + encodeURIComponent(txt)); let ok = false;
+    const t = setTimeout(() => { if (!ok) { try { a.pause(); } catch {} respaldo(); } }, 2500);
+    a.onplaying = () => { ok = true; clearTimeout(t); };
+    a.onended = fin; a.onerror = () => { clearTimeout(t); if (!ok) respaldo(); else fin(); };
+    a.play().catch(() => { clearTimeout(t); if (!ok) respaldo(); });
   },
   // ---- entender la pregunta ----
   NUM: { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, quince: 15, veinte: 20, media: 0.5, medio: 0.5 },
@@ -1819,19 +1840,22 @@ const Nodi = {
     const t = norm(texto), tz = tasaV();
     const out = (habla, html) => { this.decir(habla); if (conPanel && $('#nodiRes')) this.panel(texto, habla, html); else this.burbuja(texto, habla, html); };
     if (/\b(dolar|tasa|cambio|bcv)\b/.test(t) && !this.buscar(t.replace(/\b(dolar|tasa|cambio|bcv|dolares)\b/g, '')).length)
-      return out(tz ? `El dólar está a ${String(tz).replace('.', ' con ')} bolívares.` : 'Todavía no han puesto la tasa de hoy.', '');
+      return out(tz ? this.al([`El dólar está hoy en ${String(tz).replace('.', ' con ')} bolívares.`, `La tasa de hoy: ${String(tz).replace('.', ' con ')} bolívares por dólar.`]) : 'Todavía no han puesto la tasa de hoy. Pónganla arriba, en el botón de la tasa.', '');
     // cantidad pedida ("cuánto son tres maltas", "2 harinas")
     let cant = null; const mNum = t.match(/\b(\d+(?:[.,]\d+)?)\b/); if (mNum) cant = parseNum(mNum[1]);
     for (const [w, v] of Object.entries(this.NUM)) if (new RegExp('\\b' + w + '\\b').test(t)) { cant = v; break; }
     const quiereStock = /\b(hay|queda|quedan|quedaran|existencia|inventario|tenemos|cuantos|cuantas)\b/.test(t) && !/\b(cuesta|cuestan|vale|valen|precio|sale|salen|son)\b/.test(t);
     const l = this.buscar(t);
-    if (!l.length) return out(`No encontré ese producto en el inventario.`, `<div class="text-center text-stone-500">No encontré «${esc(texto)}» en el inventario.</div>`);
-    const L = l.slice(0, 4);
+    if (!l.length) return out(this.al(['Ay, eso no lo tengo anotado. ¿Me lo repites?', 'No lo consigo en el inventario. Dímelo de otra forma.', 'Ese producto no aparece en el sistema.']), `<div class="text-center text-stone-500">No encontré «${esc(texto)}» en el inventario.</div>`);
+    const L = l.slice(0, 4), A = this.al, nom = p => this.hablarNombre(p.nombre), precio = p => this.bs(p.precio * tz) + (p.porPeso ? ' el kilo' : '');
     let habla;
-    if (quiereStock) habla = L.map(p => `De ${this.hablarNombre(p.nombre)} ${(p.stock || 0) > 0 ? (p.porPeso ? 'quedan ' + String(r3(p.stock)).replace('.', ' coma ') + ' kilos' : 'quedan ' + fQ(p.stock)) : 'no queda nada'}.`).join(' ');
-    else if (cant && cant !== 1 && L.length === 1) { const p = L[0]; const tot = cant * p.precio; habla = `${p.porPeso ? String(cant).replace('.', ' coma ') + ' kilos' : cant} de ${this.hablarNombre(p.nombre)} son ${this.bs(tot * tz)}, o ${this.usd(tot)}.`; }
-    else habla = L.map(p => `${this.hablarNombre(p.nombre)} cuesta ${this.bs(p.precio * tz)}${p.porPeso ? ' el kilo' : ''}`).join('. ') + '.';
-    if (l.length > 4) habla += ` Hay ${l.length - 4} más en la pantalla.`;
+    if (quiereStock) habla = L.map(p => (p.stock || 0) > 0
+      ? A([`De ${nom(p)} nos quedan ${p.porPeso ? String(r3(p.stock)).replace('.', ' coma ') + ' kilos' : fQ(p.stock)}.`, `Quedan ${p.porPeso ? String(r3(p.stock)).replace('.', ' coma ') + ' kilos' : fQ(p.stock)} de ${nom(p)}.`])
+      : A([`Uy, ${nom(p)} se nos acabó.`, `De ${nom(p)} no queda nada, hay que reponer.`])).join(' ');
+    else if (cant && cant !== 1 && L.length === 1) { const p = L[0], tot = cant * p.precio; habla = A([`${p.porPeso ? String(cant).replace('.', ' coma ') + ' kilos' : cant} de ${nom(p)} te salen en ${this.bs(tot * tz)}.`, `Serían ${this.bs(tot * tz)} por ${p.porPeso ? String(cant).replace('.', ' coma ') + ' kilos' : cant} de ${nom(p)}.`]); }
+    else if (L.length === 1) { const p = L[0]; habla = A([`${nom(p)} está en ${precio(p)}.`, `${nom(p)} te sale en ${precio(p)}.`, `Mira, ${nom(p)}: ${precio(p)}.`, `${nom(p)} cuesta ${precio(p)}.`]); }
+    else habla = A(['Tengo varios. ', 'Hay varias opciones. ', '']) + L.map(p => `${nom(p)}, ${precio(p)}`).join('. ') + '.';
+    if (l.length > 4) habla += ` Y ${l.length - 4} más en la pantalla.`;
     const html = `<div class="space-y-2">${l.slice(0, 8).map(p => `<div class="rounded-xl border border-stone-200 p-3 flex items-center gap-3"><div class="flex-1 min-w-0"><div class="font-semibold leading-tight">${esc(p.nombre)}</div><div class="num text-sm"><b>${fBs(p.precio * tz)}</b>${p.porPeso ? '/kg' : ''} · ${fUSD(p.precio)}</div><div class="text-xs text-stone-500">Hay ${p.porPeso ? fCant(p.stock || 0, true) : fQ(r3(p.stock || 0))}</div></div><button class="btn btn-sm btn-y" onclick="App.nodiAgregar('${p.id}')">${ic('carrito', 'w-3.5 h-3.5')}Vender</button></div>`).join('')}</div>`;
     out(habla, html);
   },
