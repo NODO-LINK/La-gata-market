@@ -1779,8 +1779,9 @@ const Nodi = {
     hechos.add = (idx, t) => Map.prototype.set.call(hechos, idx, { t: nn(t), ts: Date.now() });
     const atender = (t, idx, final) => {
       if (hechos.has(idx, t)) return;
+      if (this.CALLA.test(norm(t)) && (this.hablando || this.WAKE.test(t))) { hechos.add(idx, t); return this.callar(); }
       if ((this.hablando || Date.now() - (this.finHabla || 0) < 500) && !this.WAKE.test(t)) return; // no escucharse a sí misma
-      if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); return this.responder(t); }
+      if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); const m0 = t.match(this.WAKE); return this.responder(m0 ? t.slice(m0.index + m0[0].length).trim() || t : t); }
       const m = t.match(this.WAKE); if (!m) return;
       const resto = t.slice(m.index + m[0].length).trim();
       if (resto.length > 2) {
@@ -1796,7 +1797,10 @@ const Nodi = {
     try { r.start(); } catch {}
   },
   // ¿la frase ya trae algo que se pueda responder?
-  entiende(t) { const n = norm(t); return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length > 0; },
+  // respuesta anticipada solo para consultas simples (precio, existencia, tasa); cuentas y la venta esperan la frase completa
+  entiende(t) { const n = norm(t); if (/\b(mas|menos|entre|dividido|por ciento|vuelto|agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|borra|cancela|suma|resta|multiplica|convierte)\b|[+*/x-]/.test(n)) return false; return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length > 0; },
+  CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
+  callar() { try { this.audio && this.audio.pause(); } catch {} try { speechSynthesis.cancel(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
   vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend) Nodi.ciclo(); } catch {} }, 2500),
   VOZ_URL: 'https://guajiranetwork.ve/nodi/tts?t=',
@@ -1836,9 +1840,160 @@ const Nodi = {
   hablarNombre: n => n.replace(/(\d)\s*kg\b/gi, '$1 kilo').replace(/(\d)\s*g\b/gi, '$1 gramos').replace(/(\d)\s*ml\b/gi, '$1 mililitros').replace(/(\d+(?:[.,]\d+)?)\s*(lt|l)\b/gi, (m, n) => n + (n === '1' ? ' litro' : ' litros')).replace(/(\d)\s*x\s*(\d)/gi, '$1 por $2').replace(/\b1\/2\b/g, 'medio'),
   bs: n => Math.round(n) + ' bolívares',
   usd(n) { const d = Math.floor(n + 1e-9), c = Math.round((n - d) * 100); return d ? `${d} dólar${d === 1 ? '' : 'es'}${c ? ' con ' + c : ''}` : `${c} centavos de dólar`; },
+  // ---------- números y cuentas habladas ----------
+  PAL: { cero: 0, un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900 },
+  // texto hablado → fichas: números (palabras o cifras) y operadores
+  fichas(texto) {
+    let t = norm(texto).replace(/por favor/g, ' ').replace(/(\d)\.(\d{3})\b/g, '$1$2').replace(/(\d)\.(\d{3})\b/g, '$1$2').replace(/(\d),(\d)/g, '$1.$2')
+      .replace(/%/g, ' porciento ').replace(/por ciento/g, ' porciento ').replace(/([+*/x×÷=-])/g, ' $1 ');
+    const w = t.split(/\s+/).filter(Boolean), out = []; let tot = 0, cur = 0, en = false;
+    const cierra = () => { if (en) { out.push({ n: tot + cur }); tot = 0; cur = 0; en = false; } };
+    for (let i = 0; i < w.length; i++) {
+      const x = w[i];
+      if (/^\d+(\.\d+)?$/.test(x)) { if (en && cur && !/^(mil|millon|millones)$/.test(w[i + 1] || '')) cierra(); cur += parseFloat(x); en = true; continue; }
+      if (this.PAL[x] != null) { if (en && cur >= 100 && this.PAL[x] >= 100) cierra(); if (en && cur > 0 && cur < 10 && this.PAL[x] >= 10 && this.PAL[x] < 100) cierra(); cur += this.PAL[x]; en = true; continue; }
+      if (x === 'mil' && (en || true)) { cur = (cur || 1) * 1000; tot += cur; cur = 0; en = true; continue; }
+      if (/^millon(es)?$/.test(x)) { cur = (cur || 1) * 1e6; tot += cur; cur = 0; en = true; continue; }
+      if (x === 'y' && en && cur % 10 === 0 && cur >= 20 && cur < 100 && this.PAL[w[i + 1]] != null && this.PAL[w[i + 1]] < 10) continue;
+      if (x === 'medio' || x === 'media') { if (en) { cur += 0.5; continue; } cierra(); out.push({ n: 0.5 }); continue; }
+      cierra();
+      const op = { '+': '+', mas: '+', sumale: '+', '-': '-', menos: '-', restale: '-', x: '*', '×': '*', '*': '*', por: '*', veces: '*', multiplicado: '*', '/': '/', '÷': '/', entre: '/', dividido: '/', porciento: '%' }[x];
+      if (op) out.push({ op }); else out.push({ w: x });
+    }
+    cierra(); return out;
+  },
+  numerosDe(texto) { return this.fichas(texto).filter(f => f.n != null).map(f => f.n); },
+  calcular(texto) {
+    const f = this.fichas(texto).filter(x => x.n != null || x.op);
+    while (f.length && !f[0].n && f[0].n !== 0) f.shift();
+    // "el 10 por ciento de 5000"
+    const pc = f.findIndex(x => x.op === '%');
+    if (pc > 0 && f[pc - 1].n != null) { const nums = f.filter(x => x.n != null).map(x => x.n); if (nums.length >= 2) return { r: nums[0] / 100 * nums[1], txt: `El ${this.num(nums[0])} por ciento de ${this.num(nums[1])}` }; }
+    let ex = '', ops = 0, nums = 0, ult = 'op';
+    for (const x of f) { if (x.n != null) { if (ult === 'n') ex += '+'; ex += x.n; nums++; ult = 'n'; } else if (x.op && x.op !== '%' && ult === 'n') { ex += x.op; ops++; ult = 'op'; } }
+    ex = ex.replace(/[+\-*/]$/, '');
+    if (nums < 2 || !ops || !/^[\d.+\-*/]+$/.test(ex)) return null;
+    try { const r = Function('"use strict";return (' + ex + ')')(); return isFinite(r) ? { r, txt: ex } : null; } catch { return null; }
+  },
+  num(n) { const r = Math.round(n * 100) / 100; if (Number.isInteger(r)) return String(r); const [e, d] = r.toFixed(2).split('.'); return `${e} con ${d}`; },
+  ultimo: '',
+  // ¿cuál producto? cantidad y si es por gramos
+  itemDe(seg) {
+    const l = this.buscar(seg); if (!l.length) return null;
+    const n = norm(seg), nums = this.numerosDe(seg.replace(/\b\d+\s*(kg|g|ml|lt|l)\b/gi, ''));
+    let cant = nums.length ? nums[0] : 1, gramos = /\bgramos?\b/.test(n);
+    if (/\b(medio kilo|kilo y medio)\b/.test(n)) cant = /kilo y medio/.test(n) ? 1.5 : 0.5;
+    if (/\bun cuarto\b/.test(n)) cant = 0.25;
+    return { l, cant, gramos };
+  },
+  comandos(texto, out) {
+    const t = norm(texto), tz = tasaV(), A = this.al;
+    const carrito = () => totalesCarrito();
+    // ayuda
+    if (/\b(ayuda|que (puedes|sabes) hacer|que haces|instrucciones|como funcionas)\b/.test(t))
+      return out('Puedo decirte precios y cuánto queda, hacer cuentas, sacar vueltos, convertir dólares y bolívares, agregar o quitar productos de la venta, decirte cuánto va la cuenta, lo que se vendió hoy, quién debe y qué se está acabando. Si me dices silencio, me callo.', ''), true;
+    if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|epa|que tal|como estas)\b/.test(t) && t.split(' ').length <= 4)
+      return out(A(['¡Hola! Aquí estoy, ¿en qué te ayudo?', '¡Epa! Dime, ¿qué necesitas?', '¡Buenas! Lista para ayudarte.']), ''), true;
+    if (/^(gracias|muchas gracias|chevere|perfecto|listo|ok|dale)\b/.test(t) && t.split(' ').length <= 3) return out(A(['¡De nada! Para eso estoy.', '¡A la orden!', 'Con gusto.']), ''), true;
+    if (/\b(repite|repitelo|otra vez|que dijiste)\b/.test(t)) return out(this.ultimo || 'Todavía no he dicho nada.', ''), true;
+    if (/\b(duermete|apagate|deja de escuchar|desactivate|vete a dormir)\b/.test(t)) { out('Está bien, me apago. Toca el micrófono de arriba para despertarme.', ''); setTimeout(() => this.activarSiempre(false, true), 3500); return true; }
+    if (/\b(que hora es|la hora)\b/.test(t)) { const d = new Date(), h = d.getHours(), m = d.getMinutes(), h12 = h % 12 || 12; const parte = h < 6 ? 'de la madrugada' : h < 12 ? 'de la mañana' : h < 19 ? 'de la tarde' : 'de la noche'; return out(`${h12 === 1 ? 'Es la una' : 'Son las ' + h12}${m ? ' y ' + m : ' en punto'} ${parte}.`, ''), true; }
+    if (/\b(que dia es|que fecha|fecha de hoy|dia de hoy)\b/.test(t)) return out(`Hoy es ${new Date().toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}.`, ''), true;
+
+    // ---- la venta en curso ----
+    const esVender = /\b(agrega|agregame|agregar|anade|anademe|pon|ponme|poner|mete|metele|anota|anotame|carga|cargame|suma la|suma el|vende|vendeme)\b/.test(t);
+    if (esVender && this.buscar(t).length) {
+      const segs = t.split(/\s+y\s+(?=\S*\s*\S*\s*\S*)|,/).map(x => x.trim()).filter(Boolean);
+      const hechos = [], dudas = [];
+      for (const seg of segs) {
+        const it = this.itemDe(seg); if (!it) continue;
+        const exacto = it.l.find(p => norm(p.nombre) === norm(seg.replace(/^.*?\b(agrega|agregame|anade|pon|ponme|mete|anota|carga|vende)\b/, '').trim()));
+        if (it.l.length > 1 && !exacto) { dudas.push(it.l); continue; }
+        const p = exacto || it.l[0]; let cant = it.cant;
+        if (p.porPeso) cant = it.gramos ? cant / 1000 : (cant > 20 ? cant / 1000 : cant); // "250 de queso" = gramos
+        hechos.push({ p, cant });
+      }
+      if (dudas.length && !hechos.length) { const l = dudas[0]; return out(`¿Cuál? Tengo ${l.slice(0, 4).map(p => this.hablarNombre(p.nombre)).join(', ')}.`, this.lista(l)), true; }
+      if (!hechos.length) return false;
+      const antes = JSON.stringify(S.cart.map(c => [c.id, c.cant]));
+      const hacer = () => {
+        for (const h of hechos) App.add(h.p.id, r3(h.cant), true);
+        setTimeout(() => {
+          if (JSON.stringify(S.cart.map(c => [c.id, c.cant])) === antes) return out('No pude agregarlo. Puede que no haya suficiente en el inventario.', '');
+          const T = carrito();
+          out(`${A(['Listo', 'Anotado', 'Ya está'])}: ${hechos.map(h => (h.p.porPeso ? fCant(h.cant, true).replace(' g', ' gramos').replace(' kg', ' kilos') : this.num(h.cant)) + ' de ' + this.hablarNombre(h.p.nombre)).join(' y ')}. La cuenta va en ${this.bs(T.totalBs)}.`, '');
+        }, 120);
+      };
+      if (S.view !== 'vender') { location.hash = 'vender'; setTimeout(hacer, 380); } else hacer();
+      return true;
+    }
+    if (/\b(quita|quitale|saca|sacale|elimina|borra)\b/.test(t) && S.cart.length && !/\b(todo|toda la venta|la venta)\b/.test(t)) {
+      const l = this.buscar(t); const i = S.cart.findIndex(c => l.some(p => p.id === c.id));
+      if (i < 0) return out('Eso no está en la venta.', ''), true;
+      const n = (prod(S.cart[i].id) || S.cart[i].snap).nombre; App.quitar(i);
+      return out(`Quité ${this.hablarNombre(n)}. La cuenta va en ${this.bs(carrito().totalBs)}.`, ''), true;
+    }
+    if (/\b(borra todo|borra la venta|cancela la venta|cancela todo|vacia la venta|limpia la venta|empieza de nuevo|nueva venta)\b/.test(t)) {
+      if (S.editando) return out('Estás editando una factura. Cancélala con el botón de arriba.', ''), true;
+      S.cart = []; S.desc = 0; S.cliente = null; S.waPend = ''; if (S.view === 'vender') render(true);
+      return out(A(['Listo, venta borrada.', 'Venta limpia, empezamos de nuevo.']), ''), true;
+    }
+    if (/\b(cuanto va|cuanto llevo|cuanto llevamos|total de la (venta|cuenta)|cuanto es todo|cuanto es la cuenta|la cuenta|el total|cuanto debo cobrar)\b/.test(t) && !this.calcular(t)) {
+      if (!S.cart.length) return out('La venta está vacía todavía.', ''), true;
+      const T = carrito(), n = S.cart.reduce((a, c) => a + ((prod(c.id) || c.snap).porPeso ? 1 : c.cant), 0);
+      return out(`Van ${this.num(n)} artículo${n === 1 ? '' : 's'}: ${this.bs(T.totalBs)}, o ${this.usd(T.total)}.`, ''), true;
+    }
+    if (/^(cobra|cobrale|cobrar|a cobrar)\b/.test(t)) { if (!S.cart.length) return out('No hay nada en la venta para cobrar.', ''), true; if (S.view !== 'vender') location.hash = 'vender'; setTimeout(() => App.cobrar(), 300); return out(`Son ${this.bs(carrito().totalBs)}. ¿Cómo va a pagar?`, ''), true; }
+
+    // ---- vuelto ----
+    if (/\b(vuelto|devolver|devuelvo|le doy de vuelto)\b/.test(t)) {
+      const ns = this.numerosDe(t);
+      let pago, cuenta;
+      if (ns.length >= 2) { pago = Math.max(ns[0], ns[1]); cuenta = Math.min(ns[0], ns[1]); }
+      else if (ns.length === 1 && S.cart.length) { pago = ns[0]; cuenta = carrito().totalBs; }
+      if (pago == null) return out('Dime con cuánto pagó y cuánto es la cuenta. Por ejemplo: vuelto de 5000 si son 3200.', ''), true;
+      const v = pago - cuenta;
+      return out(v >= 0 ? `El vuelto es ${this.num(v)} bolívares.` : `Le faltan ${this.num(-v)} bolívares.`, ''), true;
+    }
+    // ---- conversión de moneda ----
+    const ns = this.numerosDe(t);
+    if (ns.length === 1 && /\b(dolar|dolares|verdes|lucas)\b/.test(t) && !this.calcular(t) && !this.buscar(t.replace(/\b(dolar|dolares|bolivares|bs)\b/g, '')).length) {
+      if (!tz) return out('Todavía no han puesto la tasa de hoy.', ''), true;
+      if (/\bbolivares?\b.*\ben\s+dolares\b|\ben dolares\b|\ba dolares\b/.test(t) && /\bbolivar/.test(t)) return out(`${this.num(ns[0])} bolívares son ${this.usd(ns[0] / tz)}.`, ''), true;
+      return out(`${this.num(ns[0])} dólar${ns[0] === 1 ? '' : 'es'} son ${this.num(ns[0] * tz)} bolívares, a la tasa de hoy.`, ''), true;
+    }
+    if (ns.length === 1 && /\bbolivares?\b.*\b(en|a) dolares\b/.test(t)) { if (!tz) return out('Todavía no han puesto la tasa de hoy.', ''), true; return out(`${this.num(ns[0])} bolívares son ${this.usd(ns[0] / tz)}.`, ''), true; }
+    // ---- calculadora ----
+    const c = this.calcular(texto);
+    if (c && (!this.buscar(t).length || /\b(mas|menos|entre|dividido|por ciento)\b|[+*/x-]/.test(t)) && !/\b(cuesta|cuestan|vale|valen|precio)\b/.test(t))
+      return out(A(['Son ', 'Da ', 'Eso da ']) + this.num(c.r) + '.', `<div class="text-center text-3xl font-extrabold num">${fN(c.r)}</div>`), true;
+    // ---- negocio ----
+    if (/\b(vendido|vendimos|vendi|ventas|vendio|hemos vendido)\b/.test(t)) {
+      const d = calcDia(); if (!d.n) return out('Hoy todavía no hay ventas.', ''), true;
+      return out(`Hoy van ${d.n} venta${d.n === 1 ? '' : 's'}: ${this.bs(d.totalBs)}, o ${this.usd(d.total)}.`, ''), true;
+    }
+    if (/\b(debe|deben|deuda|deudas|fiado|morosos|me deben)\b/.test(t)) {
+      const deud = S.clientes.filter(x => (x.deuda || 0) > 0.009).sort((a, b) => b.deuda - a.deuda);
+      const toks = t.split(' ').filter(w => w.length > 2 && !['cuanto', 'debe', 'deben', 'deuda', 'quien', 'quienes', 'nos', 'fiado'].includes(w));
+      const c1 = S.clientes.find(x => toks.some(w => norm(x.nombre).split(' ').some(n => n.startsWith(w))));
+      if (c1) return out((c1.deuda || 0) > 0.009 ? `${c1.nombre} debe ${this.usd(c1.deuda)}, que son ${this.bs(c1.deuda * tz)} hoy.` : `${c1.nombre} no debe nada.`, ''), true;
+      if (!deud.length) return out('Nadie nos debe nada.', ''), true;
+      const tot = deud.reduce((a, x) => a + x.deuda, 0);
+      return out(`Nos deben ${this.usd(tot)} entre ${deud.length} cliente${deud.length === 1 ? '' : 's'}. Los que más deben: ${deud.slice(0, 3).map(x => x.nombre.split(' ')[0] + ', ' + this.usd(x.deuda)).join('; ')}.`, ''), true;
+    }
+    if (/\b(acabando|acabo|agotado|agotados|reponer|reponerse|falta comprar|hay que comprar|quedan pocos|poco)\b/.test(t) && !this.buscar(t).length) {
+      const act = S.productos.filter(p => p.activo !== false), ago = act.filter(p => (p.stock || 0) <= 0), poc = act.filter(p => (p.stock || 0) > 0 && (p.stock || 0) <= 3 && !p.porPeso);
+      if (!ago.length && !poc.length) return out('Todo tiene existencia por ahora.', ''), true;
+      return out(`${ago.length ? `Hay ${ago.length} agotado${ago.length === 1 ? '' : 's'}: ${ago.slice(0, 5).map(p => this.hablarNombre(p.nombre)).join(', ')}${ago.length > 5 ? ', y más' : ''}.` : ''} ${poc.length ? `Quedan pocos de ${poc.slice(0, 4).map(p => this.hablarNombre(p.nombre)).join(', ')}.` : ''} Mira la pestaña Por reponer.`.trim(), this.lista([...ago, ...poc].slice(0, 8))), true;
+    }
+    return false;
+  },
+  lista(l) { const tz = tasaV(); return `<div class="space-y-2">${l.slice(0, 8).map(p => `<div class="rounded-xl border border-stone-200 p-3 flex items-center gap-3"><div class="flex-1 min-w-0"><div class="font-semibold leading-tight">${esc(p.nombre)}</div><div class="num text-sm"><b>${fBs(p.precio * tz)}</b>${p.porPeso ? '/kg' : ''} · ${fUSD(p.precio)}</div><div class="text-xs text-stone-500">Hay ${p.porPeso ? fCant(p.stock || 0, true) : fQ(r3(p.stock || 0))}</div></div><button class="btn btn-sm btn-y" onclick="App.nodiAgregar('${p.id}')">${ic('carrito', 'w-3.5 h-3.5')}Vender</button></div>`).join('')}</div>`; },
   responder(texto, conPanel) {
     const t = norm(texto), tz = tasaV();
-    const out = (habla, html) => { this.decir(habla); if (conPanel && $('#nodiRes')) this.panel(texto, habla, html); else this.burbuja(texto, habla, html); };
+    const out = (habla, html) => { this.ultimo = habla; this.decir(habla); if (conPanel && $('#nodiRes')) this.panel(texto, habla, html); else this.burbuja(texto, habla, html); };
+    if (this.CALLA.test(t)) return this.callar();
+    if (this.comandos(texto, out)) return;
     if (/\b(dolar|tasa|cambio|bcv)\b/.test(t) && !this.buscar(t.replace(/\b(dolar|tasa|cambio|bcv|dolares)\b/g, '')).length)
       return out(tz ? this.al([`El dólar está hoy en ${String(tz).replace('.', ' con ')} bolívares.`, `La tasa de hoy: ${String(tz).replace('.', ' con ')} bolívares por dólar.`]) : 'Todavía no han puesto la tasa de hoy. Pónganla arriba, en el botón de la tasa.', '');
     // cantidad pedida ("cuánto son tres maltas", "2 harinas")
