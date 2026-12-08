@@ -1736,7 +1736,7 @@ const Nodi = {
     const b = $('#nodiBtn'); if (!this.SR || !b) return;
     b.classList.remove('hidden');
     let lp = null, largo = false;
-    b.addEventListener('click', e => { if (largo) { largo = false; return; } this.activarSiempre(!this.siempre); });
+    b.addEventListener('click', e => { if (largo) { largo = false; return; } if (this.hablando) return this.callar(); this.activarSiempre(!this.siempre); });
     b.addEventListener('contextmenu', e => { e.preventDefault(); this.verRegistro(); });
     b.addEventListener('touchstart', () => { largo = false; lp = setTimeout(() => { largo = true; this.verRegistro(); }, 650); }, { passive: true });
     b.addEventListener('touchend', () => clearTimeout(lp));
@@ -1745,6 +1745,7 @@ const Nodi = {
     // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
     const despertar = () => { if (this.permisoMic !== 'denied') this.permisoPend = false; this.desbloquear(); if (this.colaVoz) { const t = this.colaVoz; this.colaVoz = null; setTimeout(() => this.decir(t), 50); } try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
     document.addEventListener('pointerdown', despertar, { once: true, capture: true });
+    $('#nodiBurbuja')?.addEventListener('click', e => { if (this.hablando && !e.target.closest('button')) this.callar(); });
     // cada toque en la pantalla retoma la escucha si se había cortado (en iPhone Safari solo deja reabrir el micrófono con un toque)
     document.addEventListener('pointerdown', () => { if (this.siempre && !this.corriendo && !this.pausaVoz && this.permisoMic !== 'denied') { this.permisoPend = false; $('#nodiPista')?.remove(); this.ciclo(); } }, { capture: true });
     setInterval(() => { try { this.precalentar(); } catch {} }, 20000); setTimeout(() => this.precalentar(), 6000);
@@ -1831,7 +1832,8 @@ const Nodi = {
       const alts = Array.from(e.results[i]).map(a => (a.transcript || '').trim()).filter(Boolean); if (!alts.length) continue;
       // si alguna interpretación trae "Nodi", usar esa; luego, entre las que lo traen, la que mejor encaje con un producto
       const conNodi = alts.filter(a => this.WAKE.test(a)); const t = conNodi.length ? this.mejorAlt(conNodi) : alts[0];
-      this._alts = alts; atender(t, i, e.results[i].isFinal);
+      if (alts.some(a => this.CALLA.test(norm(a)) && (this.hablando || pend || this.WAKE.test(a) || norm(a).split(' ').length <= 3))) { if (pend) { clearTimeout(pend.timer); pend = null; } clearTimeout(tParcial); this.callar(); continue; }
+      this._alts = alts.map(a => this.sinEco(a)); atender(this.sinEco(t), i, e.results[i].isFinal);
     } };
     r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; if (this.IOS && this.yaOyo && this.permisoMic !== 'denied') this.pistaToque(); else this.avisoPermiso(); } };
     r.onstart = () => { this.corriendo = true; this.permisoPend = false; this.yaOyo = true; this.ultimoInicio = Date.now(); $('#nodiPista')?.remove(); };
@@ -1852,7 +1854,7 @@ const Nodi = {
   entiende(t) { const n = norm(t); if (/\b(mas|menos|entre|dividido|por ciento|vuelto|agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|borra|cancela|suma|resta|multiplica|convierte)\b|[+*/x-]/.test(n)) return false; return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length === 1; },
   // ¿la pregunta nombra varios productos posibles? (entonces conviene esperar el resto del nombre)
   ambiguo(t) { const n = norm(t); if (this.calcular(t) || /\b(vuelto|ayuda|hora|dia|vendido|vendimos|debe|deben|acabando|agotado|borra|cancela|cuanto va|total|cobra)\b/.test(n)) return false; return this.buscar(n).length > 1; },
-  CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
+  CALLA: /\b(silencio|silenci|silen|callate|calla|cayate|callada|basta|ya basta|shh+|chis|chito|para ya|deja de hablar|detente|suficiente|ya esta bien|stop)\b/,
   // conversación: tras una respuesta, 12 s para seguir preguntando sin decir «Nodi» («¿y el arroz?»)
   abrirVentana() { if (!this.siempre) return; this.charla = Date.now() + 12000; $('#nodiBtn').classList.add('charla'); clearTimeout(this.tCharla); this.tCharla = setTimeout(() => this.cerrarCharla(), 12000); },
   cerrarCharla() { this.charla = 0; clearTimeout(this.tCharla); $('#nodiBtn')?.classList.remove('charla'); },
@@ -1883,6 +1885,12 @@ const Nodi = {
     const tieneIntento = /\b(cuesta|cuestan|vale|valen|precio|sale|salen|hay|queda|quedan|cuantos|cuantas|tenemos|son)\b/.test(q);
     if (!tieneIntento && this.ultIntento === 'stock') return 'cuantos quedan de ' + q;
     return q;
+  },
+  sinEco(t) {
+    if (!this.ultimo || Date.now() - (this.finHabla || 0) > 4000) return t;
+    const u = ' ' + norm(this.ultimo).replace(/[^a-z0-9ñ ]/g, ' ').replace(/\s+/g, ' ') + ' ', w = t.split(/\s+/);
+    let k = 0; while (k < w.length && u.includes(' ' + norm(w.slice(0, k + 1).join(' ')).replace(/[^a-z0-9ñ ]/g, ' ').replace(/\s+/g, ' ').trim() + ' ')) k++;
+    return k >= 2 ? w.slice(k).join(' ') : t;
   },
   callar() { this.cerrarCharla(); this.turno = (this.turno || 0) + 1; try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
