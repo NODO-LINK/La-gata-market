@@ -1726,6 +1726,7 @@ function descargarCSV(nombre, rows, puntoDecimal) { const sep = puntoDecimal ? '
    (Chrome en Android) y responde hablando. Solo consulta, no cambia nada. */
 const Nodi = {
   SR: window.SpeechRecognition || window.webkitSpeechRecognition,
+  IOS: /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)),
   rec: null, siempre: false, hablando: false, esperando: false, timer: null,
   WAKE: /\b(nodi|nody|nodis|nodie|noddy|nodhi|nodí|nori|no di|lodi|rody|jodi|yodi|godi)\b[\s,.:!¿?]*/i,
   corriendo: false,
@@ -1742,6 +1743,8 @@ const Nodi = {
     // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
     const despertar = () => { if (this.permisoMic !== 'denied') this.permisoPend = false; this.desbloquear(); if (this.colaVoz) { const t = this.colaVoz; this.colaVoz = null; setTimeout(() => this.decir(t), 50); } try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
     document.addEventListener('pointerdown', despertar, { once: true, capture: true });
+    // cada toque en la pantalla retoma la escucha si se había cortado (en iPhone Safari solo deja reabrir el micrófono con un toque)
+    document.addEventListener('pointerdown', () => { if (this.siempre && !this.corriendo && !this.pausaVoz && this.permisoMic !== 'denied') { this.permisoPend = false; $('#nodiPista')?.remove(); this.ciclo(); } }, { capture: true });
     setInterval(() => { try { this.precalentar(); } catch {} }, 20000); setTimeout(() => this.precalentar(), 6000);
     this.revisarPermiso().finally(() => { if (on) this.activarSiempre(true, true); });
     // si la pantalla vuelve a estar visible, retomar la escucha
@@ -1773,6 +1776,10 @@ const Nodi = {
     if (this.permisoMic === 'prompt') this.permisoPend = true; // se activa con el primer toque
     if (this.permisoMic === 'denied') { this.permisoPend = true; this.avisoPermiso(); }
   },
+  pistaToque() {
+    if ($('#nodiPista')) return;
+    document.body.insertAdjacentHTML('beforeend', '<div id="nodiPista" class="fixed left-1/2 -translate-x-1/2 bottom-24 z-50 rounded-full bg-stone-900/85 text-white text-xs px-3 py-1.5 shadow-lg pointer-events-none">Nodi se pausó · toca la pantalla para que siga escuchando</div>');
+  },
   sinPermiso() { toast('Nodi necesita permiso para usar el micrófono. Actívalo en el candado de la barra de direcciones.', 'err'); },
   panelSiempre() {
     openModal(`${mHead('Nodi', 'Asistente de voz de la tienda')}<div class="p-5 space-y-3 text-sm">
@@ -1789,6 +1796,7 @@ const Nodi = {
   },
   ciclo() {
     if (!this.siempre || this.corriendo || this.permisoPend || this.pausaVoz) return;
+    if (Date.now() - (this.tArranque || 0) < 700) return; this.tArranque = Date.now(); // no abrir dos veces el micrófono
     const r = this.rec = this.nuevo(true); let tParcial = null, pend = null;
     const resolver = (resto, idx, t) => { hechos.add(idx, t); clearTimeout(tParcial);
       if (this.ambiguo(resto)) { clearTimeout(pend?.timer); pend = { resto, ts: Date.now(), timer: setTimeout(() => { const r0 = pend; pend = null; if (r0) this.responder(r0.resto); }, 1300) }; return; }
@@ -1820,10 +1828,12 @@ const Nodi = {
       const conNodi = alts.filter(a => this.WAKE.test(a)); const t = conNodi.length ? this.mejorAlt(conNodi) : alts[0];
       this._alts = alts; atender(t, i, e.results[i].isFinal);
     } };
-    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; this.avisoPermiso(); } };
-    r.onstart = () => { this.corriendo = true; this.permisoPend = false; this.ultimoInicio = Date.now(); };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; if (this.IOS && this.yaOyo && this.permisoMic !== 'denied') this.pistaToque(); else this.avisoPermiso(); } };
+    r.onstart = () => { this.corriendo = true; this.permisoPend = false; this.yaOyo = true; this.ultimoInicio = Date.now(); $('#nodiPista')?.remove(); };
     r.onend = () => { this.corriendo = false; if (this.siempre && !document.hidden && !this.permisoPend && !this.pausaVoz) setTimeout(() => this.ciclo(), 150); };
     try { r.start(); } catch {}
+    // iPhone: si Safari no dejó reabrir el micrófono, avisar con discreción (un toque lo retoma)
+    if (this.IOS && this.yaOyo) setTimeout(() => { if (this.siempre && !this.corriendo && this.rec === r && !document.hidden) this.pistaToque(); }, 1800);
   },
   // ¿la frase ya trae algo que se pueda responder?
   // respuesta anticipada solo para consultas simples (precio, existencia, tasa); cuentas y la venta esperan la frase completa
@@ -1863,7 +1873,7 @@ const Nodi = {
   },
   async decir(txt) {
     const a = this.reproductor(); try { a.pause(); } catch {}
-    const android = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); // en el teléfono el micrófono abierto baja o desvía el sonido
+    const android = /Android/i.test(navigator.userAgent); // Android baja el volumen con el micrófono abierto (en iPhone no se pausa: Safari no deja reabrirlo sin un toque)
     this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); if (this.pausaVoz) { this.pausaVoz = false; setTimeout(() => this.ciclo(), 120); } };
     if (android && this.siempre) { this.pausaVoz = true; try { this.rec && this.rec.abort(); } catch {} }
     clearTimeout(this.tVoz); this.tVoz = setTimeout(fin, 15000);
