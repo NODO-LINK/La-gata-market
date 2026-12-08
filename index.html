@@ -833,7 +833,7 @@ VIEWS.caja = {
         <table class="tbl"><thead><tr><th>Forma de pago</th><th class="text-right">Inicio</th><th class="text-right">Ventas</th><th class="text-right">Vueltos</th><th class="text-right">Abonos</th><th class="text-right">Ingresos</th><th class="text-right">Gastos</th><th class="text-right">Debe haber</th></tr></thead><tbody>${filas}</tbody></table></div>
       <div class="grid lg:grid-cols-2 gap-4">
         <div class="card p-4"><div class="font-bold mb-3">Gastos e ingresos de hoy</div>${S.cajaMov.length ? S.cajaMov.map(x => `<div class="flex justify-between gap-2 text-sm border-b border-stone-100 py-2"><span class="flex items-center gap-2"><span class="${x.tipo === 'ingreso' ? 'text-emerald-600' : 'text-red-600'}">${ic(x.tipo === 'ingreso' ? 'entrada' : 'salida')}</span>${esc(x.concepto)} <span class="text-xs text-stone-400">${fHora(x.ts)} · ${MET[x.metodo]?.corto}</span></span><span class="num font-semibold">${x.tipo === 'egreso' ? '−' : ''}${fM(x.monto, MET[x.metodo]?.mon)}</span></div>`).join('') : vacio('Sin gastos ni ingresos', 'caja')}</div>
-        <div class="card p-4"><div class="font-bold mb-3">Abonos de fiado recibidos hoy</div>${S.abonosHoy.filter(a => a.tipo === 'abono').length ? S.abonosHoy.filter(a => a.tipo === 'abono').map(a => `<div class="flex justify-between text-sm border-b border-stone-100 py-2"><span>${esc(a.clienteNombre)} <span class="text-xs text-stone-400">${fHora(a.ts)} · ${MET[a.metodo]?.corto}</span></span><span class="num font-semibold">${fM(a.monto, MET[a.metodo]?.mon)}</span></div>`).join('') : vacio('Sin abonos hoy', 'libreta')}</div>
+        <div class="card p-4"><div class="font-bold mb-3">Abonos de fiado recibidos hoy</div>${S.abonosHoy.filter(a => a.tipo === 'abono').length ? S.abonosHoy.filter(a => a.tipo === 'abono').map(a => `<div class="flex justify-between text-sm border-b border-stone-100 py-2"><span>${esc(a.clienteNombre)} <span class="text-xs text-stone-400">${fHora(a.ts)} · ${MET[a.metodo]?.corto}</span></span><span class="flex items-center gap-2"><span class="num font-semibold">${fM(a.monto, MET[a.metodo]?.mon)}</span>${cajaCerrada() ? '' : `<button class="btn btn-sm btn-w !px-2" title="Corregir abono" onclick="App.editarAbono('${a.id}')">${ic('editar', 'w-4 h-4')}</button>`}</span></div>`).join('') : vacio('Sin abonos hoy', 'libreta')}</div>
         <div class="card p-4 lg:col-span-2"><div class="font-bold">Quién se llevó fiado hoy</div>${htmlFiados({ ...fiadosDia(), abonos: [] })}</div>
       </div>`;
     }
@@ -1583,22 +1583,54 @@ const App = window.App = {
     $('#abV').oninput = eq; $('#abM').onchange = eq;
     $('#abTodo').onclick = () => { const m = MET[$('#abM').value]; $('#abV').value = fN(m.mon === 'USD' ? c.deuda : c.deuda * t); eq(); };
     $('#abF').onsubmit = async e => {
-      e.preventDefault(); const m = MET[$('#abM').value], v = r2(parseNum($('#abV').value)); if (!(v > 0)) return toast('Monto inválido', 'err');
+      e.preventDefault(); const m = MET[$('#abM').value], v = r2(parseNum($('#abV').value)), ref = $('#abR').value.trim(); if (!(v > 0)) return toast('Monto inválido', 'err');
       if (m.mon === 'BS' && !t) return toast('Fija la tasa del día', 'err');
+      // evita el error de poner bolívares en un método en dólares (ej: 900 «$» para una deuda de 0,96 $)
+      const exceso = m.mon === 'USD' ? v > c.deuda + 0.01 : v / t > c.deuda + 0.01;
+      if (exceso && !(await confirmar(`El abono (${fM(v, m.mon)}) es mayor que la deuda (${fUSD(c.deuda)} · ${fBs(c.deuda * t)}).${m.mon === 'USD' ? ' ¿Seguro que son dólares y no bolívares?' : ''}`, 'Sí, es correcto'))) return App.abonar(id);
       const usd = r2(Math.min(c.deuda, m.mon === 'USD' ? v : v / t)); const ts = Date.now();
-      const ops = [{ op: 'update', c: 'clientes', id, data: { deuda: INC(-usd) } }, { op: 'set', c: 'abonos', id: DB.newId('abonos'), data: { tipo: 'abono', clienteId: id, clienteNombre: c.nombre, metodo: m.id, monto: v, usd, tasa: t, ref: $('#abR').value.trim(), dia: S.dia, ts, usuario: S.usuario } }];
+      const ops = [{ op: 'update', c: 'clientes', id, data: { deuda: INC(-usd) } }, { op: 'set', c: 'abonos', id: DB.newId('abonos'), data: { tipo: 'abono', clienteId: id, clienteNombre: c.nombre, metodo: m.id, monto: v, usd, tasa: t, ref, dia: S.dia, ts, usuario: S.usuario } }];
       if (!S.caja) ops.push({ op: 'set', c: 'cajas', id: S.dia, data: { dia: S.dia, estado: 'abierta', apertura: { usd: 0, bs: 0, ts, usuario: S.usuario, auto: true } } });
-      await DB.commit(ops); closeModal(); toast('Abono registrado', 'ok');
+      await DB.commit(ops); if (!exceso) closeModal(); toast('Abono registrado', 'ok');
       const cc = cliente(id); const tel = (cc.tel || '').replace(/\D/g, '').replace(/^0/, '58');
       if (tel) openModal(`${mHead('Abono registrado')}<div class="p-5 text-sm"><p class="mb-3">${esc(c.nombre)} abonó <b>${fM(v, m.mon)}</b>. Saldo pendiente: <b>${fUSD(cc.deuda)}</b>.</p><a class="btn btn-y w-full" target="_blank" href="https://api.whatsapp.com/send?phone=${tel}&text=${encodeURIComponent(`*${S.tienda.nombre}*\nHola ${c.nombre}, recibimos tu abono de ${fM(v, m.mon)}.\nSaldo pendiente: $${fN(cc.deuda)} (Bs ${fN(cc.deuda * t)}).\n¡Gracias!`)}">${ic('mensaje')}Enviar comprobante por WhatsApp</a></div>`, 'sm:max-w-sm');
+    };
+  },
+  // corregir un abono mal registrado (método, monto o referencia) o anularlo; la deuda del cliente se ajusta sola
+  async editarAbono(abId) {
+    let a = S.abonosHoy.find(x => x.id === abId) || App._abs?.[abId];
+    if (!a) return toast('No encontré ese abono', 'err');
+    const c = cliente(a.clienteId) || { nombre: a.clienteNombre, deuda: 0 }; const t = a.tasa || tasaV();
+    if (a.dia === S.dia && cajaCerrada()) return toast('La caja de ese día ya se cerró; no se puede cambiar el abono', 'err');
+    const tope = r2((c.deuda || 0) + (a.usd || 0)); // lo que debía antes de este abono
+    openModal(`${mHead('Corregir abono · ' + esc(c.nombre), 'Registrado ' + fFechaHora(a.ts) + ' como ' + (MET[a.metodo]?.nombre || '') + ' ' + fM(a.monto, MET[a.metodo]?.mon))}<form class="p-5" id="eaF">
+      <label class="lbl">Método de pago</label><select class="inp mb-3" id="eaM">${METODOS.filter(m => !m.noCaja).map(m => `<option value="${m.id}" ${m.id === a.metodo ? 'selected' : ''}>${m.nombre} (${m.mon === 'USD' ? '$' : 'Bs'})</option>`).join('')}</select>
+      <label class="lbl">Monto</label><input class="inp !text-xl num mb-1" id="eaV" inputmode="decimal" value="${fN(a.monto)}"><div class="text-xs text-stone-500 mb-3" id="eaEq"></div>
+      <label class="lbl">Referencia</label><input class="inp mb-4" id="eaR" value="${esc(a.ref || '')}">
+      ${a.dia !== S.dia ? '<div class="text-xs rounded-lg bg-amber-50 border border-amber-200 p-2 mb-3">Este abono es de otro día: se corrige la deuda del cliente, pero el cierre de ese día ya hecho no cambia.</div>' : ''}
+      <div class="flex flex-wrap justify-between gap-2"><button type="button" class="btn btn-r" id="eaAn">Anular abono</button><span class="flex gap-2"><button type="button" class="btn btn-w" onclick="App.closeModal()">Cancelar</button><button class="btn btn-y">Guardar</button></span></div></form>`, 'sm:max-w-sm');
+    const calc = () => { const m = MET[$('#eaM').value], v = parseNum($('#eaV').value); return { m, v: r2(v), usd: r2(Math.min(tope, m.mon === 'USD' ? v : v / t)) }; };
+    const eq = () => { const { m, v, usd } = calc(); $('#eaEq').textContent = v ? `Equivale a ${fUSD(usd)}${m.mon === 'BS' ? ' (tasa ' + fN(t) + ')' : ''} · quedaría debiendo ${fUSD(Math.max(0, tope - usd))}` : ''; };
+    $('#eaV').oninput = eq; $('#eaM').onchange = eq; eq();
+    const guardar = async (ops, msg) => { ops.push({ op: 'update', c: 'clientes', id: a.clienteId, data: { deuda: INC(r2((a.usd || 0) - (ops._usd || 0))) } }); await DB.commit(ops); closeModal(); toast(msg, 'ok'); };
+    $('#eaF').onsubmit = async e => {
+      e.preventDefault(); const { m, v, usd } = calc(); if (!(v > 0)) return toast('Monto inválido', 'err');
+      const antes = { metodo: a.metodo, monto: a.monto, usd: a.usd, ref: a.ref || '' };
+      const ops = [{ op: 'update', c: 'abonos', id: a.id, data: { metodo: m.id, monto: v, usd, tasa: t, ref: $('#eaR').value.trim(), editado: { ts: Date.now(), usuario: S.usuario, antes } } }]; ops._usd = usd;
+      await guardar(ops, 'Abono corregido');
+    };
+    $('#eaAn').onclick = async () => {
+      if (!(await confirmar('¿Anular este abono? La deuda de ' + esc(c.nombre) + ' vuelve a subir ' + fUSD(a.usd) + '.', 'Sí, anular', true))) return;
+      const ops = [{ op: 'update', c: 'abonos', id: a.id, data: { tipo: 'abono anulado', anulado: { ts: Date.now(), usuario: S.usuario } } }]; ops._usd = 0;
+      await guardar(ops, 'Abono anulado');
     };
   },
   async estadoCuenta(id) {
     const c = cliente(id);
     openModal(`${mHead('Estado de cuenta · ' + esc(c.nombre), 'Deuda actual ' + fUSD(c.deuda))}<div class="p-5" id="ecBox">${vacio('Cargando…')}</div>`, 'sm:max-w-xl');
-    const l = (await DB.get('abonos', [['clienteId', '==', id]])).sort((a, b) => b.ts - a.ts);
+    const l = (await DB.get('abonos', [['clienteId', '==', id]])).sort((a, b) => b.ts - a.ts); App._abs = Object.fromEntries(l.map(a => [a.id, a]));
     const tel = (c.tel || '').replace(/\D/g, '').replace(/^0/, '58');
-    $('#ecBox').innerHTML = (l.length ? `<div class="max-h-[55vh] overflow-y-auto scroll-thin"><table class="tbl"><thead><tr><th>Fecha</th><th>Concepto</th><th class="text-right">Cargo $</th><th class="text-right">Abono $</th></tr></thead><tbody>${l.map(a => `<tr><td class="text-xs num">${fFechaHora(a.ts)}</td><td class="text-xs">${a.tipo === 'cargo' ? 'Compra fiada factura #' + esc(typeof a.numero === 'number' ? pad(a.numero) : a.numero) : a.tipo === 'abono' ? 'Abono ' + (MET[a.metodo]?.nombre || '') + ' ' + fM(a.monto, MET[a.metodo]?.mon) + (a.ref ? ' Ref ' + esc(a.ref) : '') : 'Anulación de factura'}</td><td class="text-right num text-red-600">${a.tipo !== 'abono' ? fN(a.usd) : ''}</td><td class="text-right num text-emerald-700">${a.tipo === 'abono' ? fN(a.usd) : ''}</td></tr>`).join('')}</tbody></table></div>` : vacio('Sin movimientos')) +
+    $('#ecBox').innerHTML = (l.length ? `<div class="max-h-[55vh] overflow-y-auto scroll-thin"><table class="tbl"><thead><tr><th>Fecha</th><th>Concepto</th><th class="text-right">Cargo $</th><th class="text-right">Abono $</th></tr></thead><tbody>${l.map(a => `<tr><td class="text-xs num">${fFechaHora(a.ts)}</td><td class="text-xs">${a.tipo === 'cargo' ? 'Compra fiada factura #' + esc(typeof a.numero === 'number' ? pad(a.numero) : a.numero) : a.tipo === 'abono' ? 'Abono ' + (MET[a.metodo]?.nombre || '') + ' ' + fM(a.monto, MET[a.metodo]?.mon) + (a.ref ? ' Ref ' + esc(a.ref) : '') : a.tipo === 'abono anulado' ? '<s>Abono ' + (MET[a.metodo]?.nombre || '') + ' ' + fM(a.monto, MET[a.metodo]?.mon) + '</s>' : 'Anulación de factura'}</td><td class="text-right num text-red-600">${a.tipo !== 'abono' && a.tipo !== 'abono anulado' ? fN(a.usd) : ''}</td><td class="text-right num text-emerald-700 whitespace-nowrap">${a.tipo === 'abono' ? fN(a.usd) + ` <button class="btn btn-sm btn-w !px-2 ml-1" title="Corregir abono" onclick="App.editarAbono('${a.id}')">${ic('editar', 'w-4 h-4')}</button>` : a.tipo === 'abono anulado' ? '<span class="text-xs text-stone-400">anulado</span>' : ''}</td></tr>`).join('')}</tbody></table></div>` : vacio('Sin movimientos')) +
       (c.deuda > 0.009 ? `<button class="btn btn-wa w-full mt-4" onclick="App.cobrarDeudaWA('${c.id}')">${ic('mensaje')}Cobrar por WhatsApp</button>` : '');
   },
 
