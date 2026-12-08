@@ -1740,10 +1740,10 @@ const Nodi = {
     const pref = localStorage.getItem('lagata_nodi_siempre');
     const on = pref === '1' || (pref === null && MODO_TEL());
     // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
-    const despertar = () => { this.permisoPend = false; this.desbloquear(); try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
+    const despertar = () => { if (this.permisoMic !== 'denied') this.permisoPend = false; this.desbloquear(); if (this.colaVoz) { const t = this.colaVoz; this.colaVoz = null; setTimeout(() => this.decir(t), 50); } try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
     document.addEventListener('pointerdown', despertar, { once: true, capture: true });
     setInterval(() => { try { this.precalentar(); } catch {} }, 20000); setTimeout(() => this.precalentar(), 6000);
-    if (on) this.activarSiempre(true, true);
+    this.revisarPermiso().finally(() => { if (on) this.activarSiempre(true, true); });
     // si la pantalla vuelve a estar visible, retomar la escucha
     document.addEventListener('visibilitychange', () => { if (!document.hidden && this.siempre && !this.corriendo) this.ciclo(); });
   },
@@ -1762,6 +1762,17 @@ const Nodi = {
     try { r.start(); } catch {}
   },
   permisoPend: false,
+  avisoPermiso() {
+    const b = $('#nodiBurbuja'); clearTimeout(this.tb);
+    b.innerHTML = `<div class="fade-in rounded-2xl bg-white border-2 border-red-500 shadow-2xl p-3 text-sm"><b>Nodi necesita el micrófono.</b> Toca aquí y, cuando Chrome pregunte, elige <b>Permitir</b> (no «solo esta vez»).<button class="btn btn-sm btn-wa w-full mt-2" onclick="document.getElementById('nodiBurbuja').classList.add('hidden');Nodi.permisoPend=false;Nodi.desbloquear();Nodi.ciclo()">Activar micrófono</button></div>`;
+    b.classList.remove('hidden');
+  },
+  // al abrir: si el permiso ya está dado, escuchar enseguida; si no, esperar un toque (así Chrome no pregunta a cada rato)
+  async revisarPermiso() {
+    try { const st = await navigator.permissions.query({ name: 'microphone' }); this.permisoMic = st.state; st.onchange = () => { this.permisoMic = st.state; if (st.state === 'granted') { this.permisoPend = false; this.ciclo(); } }; } catch { this.permisoMic = 'desconocido'; }
+    if (this.permisoMic === 'prompt') this.permisoPend = true; // se activa con el primer toque
+    if (this.permisoMic === 'denied') { this.permisoPend = true; this.avisoPermiso(); }
+  },
   sinPermiso() { toast('Nodi necesita permiso para usar el micrófono. Actívalo en el candado de la barra de direcciones.', 'err'); },
   panelSiempre() {
     openModal(`${mHead('Nodi', 'Asistente de voz de la tienda')}<div class="p-5 space-y-3 text-sm">
@@ -1777,7 +1788,7 @@ const Nodi = {
     this.ciclo();
   },
   ciclo() {
-    if (!this.siempre || this.corriendo) return;
+    if (!this.siempre || this.corriendo || this.permisoPend || this.pausaVoz) return;
     const r = this.rec = this.nuevo(true); let tParcial = null, pend = null;
     const resolver = (resto, idx, t) => { hechos.add(idx, t); clearTimeout(tParcial);
       if (this.ambiguo(resto)) { clearTimeout(pend?.timer); pend = { resto, ts: Date.now(), timer: setTimeout(() => { const r0 = pend; pend = null; if (r0) this.responder(r0.resto); }, 1300) }; return; }
@@ -1809,9 +1820,9 @@ const Nodi = {
       const conNodi = alts.filter(a => this.WAKE.test(a)); const t = conNodi.length ? this.mejorAlt(conNodi) : alts[0];
       this._alts = alts; atender(t, i, e.results[i].isFinal);
     } };
-    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; } };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; this.avisoPermiso(); } };
     r.onstart = () => { this.corriendo = true; this.permisoPend = false; this.ultimoInicio = Date.now(); };
-    r.onend = () => { this.corriendo = false; if (this.siempre && !document.hidden) setTimeout(() => this.ciclo(), 150); };
+    r.onend = () => { this.corriendo = false; if (this.siempre && !document.hidden && !this.permisoPend && !this.pausaVoz) setTimeout(() => this.ciclo(), 150); };
     try { r.start(); } catch {}
   },
   // ¿la frase ya trae algo que se pueda responder?
@@ -1829,7 +1840,7 @@ const Nodi = {
   CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
   callar() { this.turno = (this.turno || 0) + 1; try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
-  vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend) Nodi.ciclo(); } catch {} }, 2500),
+  vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend && !Nodi.pausaVoz) Nodi.ciclo(); } catch {} }, 2500),
   VOZ_URL: 'https://guajiranetwork.ve/nodi/tts?t=',
   audio: null,
   player: null,
@@ -1852,13 +1863,15 @@ const Nodi = {
   },
   async decir(txt) {
     const a = this.reproductor(); try { a.pause(); } catch {}
-    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); };
+    const android = /Android/i.test(navigator.userAgent);
+    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); if (this.pausaVoz) { this.pausaVoz = false; setTimeout(() => this.ciclo(), 120); } };
+    if (android && this.siempre) { this.pausaVoz = true; try { this.rec && this.rec.abort(); } catch {} }
     clearTimeout(this.tVoz); this.tVoz = setTimeout(fin, 15000);
     const url = this.VOZ_URL + encodeURIComponent(txt), mi = this.turno = (this.turno || 0) + 1;
     const local = await this.vozLocal(url); if (mi !== this.turno) return;
     a.onended = fin; a.onerror = fin;
     a.src = local || url;
-    a.play().catch(fin);  // si no se puede sonar, la respuesta igual queda escrita en la burbuja
+    a.play().catch(err => { if (err && err.name === 'NotAllowedError') { this.colaVoz = txt; const b = $('#nodiBurbuja'); if (b && !b.classList.contains('hidden')) b.firstElementChild?.insertAdjacentHTML('beforeend', '<div class="text-[11px] text-red-600 mt-1">Toca la pantalla para que Nodi hable.</div>'); } fin(); });  // la respuesta igual queda escrita
     if (!local) setTimeout(() => this.guardarVoz(url), 1500); // la próxima vez sale del teléfono
   },
   // "tin" corto apenas oye "Nodi", para saber que escuchó (sonido local, instantáneo)
