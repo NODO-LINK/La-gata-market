@@ -1863,7 +1863,7 @@ const Nodi = {
   },
   async decir(txt) {
     const a = this.reproductor(); try { a.pause(); } catch {}
-    const android = /Android/i.test(navigator.userAgent);
+    const android = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)); // en el teléfono el micrófono abierto baja o desvía el sonido
     this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); if (this.pausaVoz) { this.pausaVoz = false; setTimeout(() => this.ciclo(), 120); } };
     if (android && this.siempre) { this.pausaVoz = true; try { this.rec && this.rec.abort(); } catch {} }
     clearTimeout(this.tVoz); this.tVoz = setTimeout(fin, 15000);
