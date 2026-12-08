@@ -485,6 +485,9 @@ const cliente = id => S.clientes.find(c => c.id === id);
 const cajaCerrada = () => S.caja?.estado === 'cerrada';
 
 /* ========================= Cálculos del día ========================= */
+// vueltos de una venta (puede ser mixto: parte en $ y parte en Bs)
+const vueltosDe = v => v.vueltos?.length ? v.vueltos : (v.vuelto?.monto > 0 ? [v.vuelto] : []);
+const txtVueltos = v => vueltosDe(v).map(x => fM(x.monto, MET[x.metodo]?.mon) + ' (' + (MET[x.metodo]?.nombre || '') + ')').join(' + ');
 function calcDia(ventas = S.ventasHoy, abonos = S.abonosHoy, movs = S.cajaMov, caja = S.caja) {
   const ok = ventas.filter(v => v.estado !== 'anulada');
   const m = Object.fromEntries(METODOS.map(x => [x.id, { ventas: 0, n: 0, vuelto: 0, abonos: 0, ing: 0, egr: 0 }]));
@@ -493,7 +496,7 @@ function calcDia(ventas = S.ventasHoy, abonos = S.abonosHoy, movs = S.cajaMov, c
     total += v.total; totalBs += v.totalBs; costo += v.costoTotal || 0;
     const h = new Date(v.ts).getHours(); horas[h].t += v.total; horas[h].n++;
     for (const p of v.pagos || []) { if (m[p.metodo]) { m[p.metodo].ventas += p.monto; m[p.metodo].n++; } }
-    if (v.vuelto?.monto > 0 && m[v.vuelto.metodo]) m[v.vuelto.metodo].vuelto += v.vuelto.monto;
+    for (const x of vueltosDe(v)) if (m[x.metodo]) m[x.metodo].vuelto += x.monto;
     for (const it of v.items) { const k = it.id; top[k] = top[k] || { nombre: it.nombre, cant: 0, total: 0, peso: !!it.porPeso }; top[k].cant += it.cant; top[k].total += it.cant * it.precio; }
   }
   for (const a of abonos.filter(a => a.tipo === 'abono')) if (m[a.metodo]) m[a.metodo].abonos += a.monto;
@@ -587,7 +590,7 @@ function opsAnulacion(v, mot, ts, extra = {}) {
     ops.push({ op: 'set', c: 'movimientos', id: DB.newId('movimientos'), data: { productoId: it.id, nombre: it.nombre, tipo: extra.reemplazadaPor ? 'edición' : 'anulación', cant: it.cant, costo: it.costo, ref: (extra.reemplazadaPor ? 'Edita factura ' : 'Anula factura ') + nFact(v), ts, dia: S.dia, usuario: S.usuario } });
   }
   const pm = {}; v.pagos.forEach(p => pm[p.metodo] = INC(-p.monto));
-  ops.push({ op: 'merge', c: 'resumenes', id: v.dia, data: { dia: v.dia, n: INC(-1), anuladas: INC(1), total: INC(-v.total), totalBs: INC(-v.totalBs), costo: INC(-(v.costoTotal || 0)), porMetodo: pm, ...(v.vuelto?.monto ? { vueltos: { [v.vuelto.metodo]: INC(-v.vuelto.monto) } } : {}) } });
+  ops.push({ op: 'merge', c: 'resumenes', id: v.dia, data: { dia: v.dia, n: INC(-1), anuladas: INC(1), total: INC(-v.total), totalBs: INC(-v.totalBs), costo: INC(-(v.costoTotal || 0)), porMetodo: pm, ...(vueltosDe(v).length ? { vueltos: Object.fromEntries(vueltosDe(v).map(x => [x.metodo, INC(-x.monto)])) } : {}) } });
   const fi = v.pagos.find(p => p.metodo === 'fiado')?.monto || 0;
   if (fi && v.cliente?.id) { ops.push({ op: 'update', c: 'clientes', id: v.cliente.id, data: { deuda: INC(-fi) } }); ops.push({ op: 'set', c: 'abonos', id: DB.newId('abonos'), data: { tipo: 'anulación', clienteId: v.cliente.id, clienteNombre: v.cliente.nombre, monto: -fi, metodo: 'fiado', usd: -fi, ventaId: v.id, numero: v.numero, dia: S.dia, ts, usuario: S.usuario } }); }
   return ops;
@@ -935,7 +938,7 @@ function htmlFactura(v, forPrint = false) {
     <div class="tk-row" style="font-size:14px;font-weight:800"><span>TOTAL Bs</span><span>${fN(v.totalBs)}</span></div>
     <div class="tk-row"><span>Tasa del día</span><span>${fN(v.tasa)} Bs/$</span></div>
     ${linea}<div><b>Forma de pago</b></div>${v.pagos.map(p => `<div class="tk-row"><span>${MET[p.metodo]?.nombre}${p.ref ? ' Ref ' + esc(p.ref) : ''}</span><span>${fM(p.monto, p.moneda)}</span></div>`).join('')}
-    ${v.vuelto?.monto > 0 ? `<div class="tk-row"><span>Vuelto (${MET[v.vuelto.metodo]?.nombre})</span><span>${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}</span></div>` : ''}
+    ${vueltosDe(v).map(x => `<div class="tk-row"><span>Vuelto (${MET[x.metodo]?.nombre})</span><span>${fM(x.monto, MET[x.metodo]?.mon)}</span></div>`).join('')}
     ${linea}<div style="text-align:center">${esc(T.pie)}</div>${T.pmTel ? `<div style="text-align:center;margin-top:3px">Pago móvil: ${esc(T.pmBanco)} · ${esc(T.pmTel)} · ${esc(T.pmCI)}</div>` : ''}
     <div style="text-align:center;font-size:10px;margin-top:4px">Documento no fiscal</div></div>`;
 }
@@ -1058,7 +1061,7 @@ function textoWA(v) {
   r.push(L);
   r.push('💳 *FORMA DE PAGO*');
   for (const pg of v.pagos) r.push(`${ICW[pg.metodo] || '•'} ${MET[pg.metodo]?.nombre}: *${fM(pg.monto, pg.moneda)}*${pg.ref ? `  (Ref. ${pg.ref})` : ''}`);
-  if (v.vuelto?.monto > 0) r.push(`🔄 Vuelto (${MET[v.vuelto.metodo]?.nombre}): *${fM(v.vuelto.monto, MET[v.vuelto.metodo]?.mon)}*`);
+  for (const x of vueltosDe(v)) r.push(`🔄 Vuelto (${MET[x.metodo]?.nombre}): *${fM(x.monto, MET[x.metodo]?.mon)}*`);
   const fi = v.pagos.find(pg => pg.metodo === 'fiado');
   if (fi) {
     const c = v.cliente?.id ? cliente(v.cliente.id) : null;
@@ -1217,6 +1220,18 @@ const App = window.App = {
     return r.length ? r : [L[L.length - 1]];
   },
   billete(i, b) { S.cobro.lineas[i].monto = fN(b); App.cobroLineas(); },
+  // vuelto: lo que se entrega en $ y en Bs (si no tocan los Bs, se calcula el resto solo)
+  vueltoPartes(dif, t) {
+    const c = S.cobro, usd = Math.max(0, r2(parseNum(c.vUsd || ''))), bs = c.vBsMan ? Math.max(0, r2(parseNum(c.vBs || ''))) : Math.max(0, r2(dif - usd * t));
+    const l = []; if (usd > 0) l.push({ metodo: 'efectivo_usd', monto: usd }); if (bs > 0) l.push({ metodo: c.vBsMet || 'efectivo_bs', monto: bs }); return l;
+  },
+  vueltoPintar(dif, t) {
+    const c = S.cobro; $('#vTot').innerHTML = `${fBs(dif)} <span class="text-sm font-semibold">(${fUSD(dif / t)})</span>`;
+    const usd = Math.max(0, r2(parseNum(c.vUsd || ''))); if (!c.vBsMan) { const r = Math.max(0, r2(dif - usd * t)); const el = $('#vBs'); if (el && document.activeElement !== el) el.value = r ? fN(r) : '0'; }
+    const dado = App.vueltoPartes(dif, t).reduce((a, x) => a + (MET[x.metodo].mon === 'USD' ? x.monto * t : x.monto), 0), d = r2(dado - dif);
+    $('#vNota').innerHTML = Math.abs(d) < Math.max(1, t * 0.002) ? '<span class="text-emerald-700 font-semibold">Vuelto completo.</span>' : d > 0 ? `<span class="text-amber-700 font-semibold">Le das ${fBs(d)} de más.</span>` : `<span class="text-amber-700 font-semibold">Le das ${fBs(-d)} de menos (redondeo a favor de la tienda).</span>`;
+  },
+  vueltoTodo(k) { const { t, dif } = App.cobroEstado(); const c = S.cobro; if (k === 'usd') { c.vUsd = fN(r2(dif / t)); c.vBsMan = true; c.vBs = '0'; } else { c.vUsd = ''; c.vBsMan = false; } $('#vUsd').value = c.vUsd; $('#vBs').value = c.vBs || ''; App.cobroCalc(); },
   quitarPago(i) { S.cobro.lineas.splice(i, 1); App.cobrar(true); },
   cobroLineas() {
     $('#lineas').innerHTML = S.cobro.lineas.map((l, i) => { const m = MET[l.metodo]; return `<div class="rounded-xl border border-gata-200 bg-gata-50/50 p-3"><div class="flex items-center gap-2 mb-2 text-sm font-semibold">${ic(m.ic)}${m.nombre}<button class="ml-auto text-stone-400 hover:text-red-600 p-1" title="Quitar" onclick="App.quitarPago(${i})">${ic('cerrar')}</button></div>
@@ -1236,9 +1251,15 @@ const App = window.App = {
     if (!S.cobro.lineas.length) h = '';
     else if (dif < -tol) h = `<div class="rounded-xl bg-red-50 border border-red-200 p-3 num"><div class="flex justify-between text-red-700 font-bold text-lg"><span>Falta</span><span>${fBs(-dif)}</span></div><div class="text-right text-sm text-red-600">o ${fUSD(-dif / t)}</div></div>`;
     else if (dif > tol) {
-      const vm = S.cobro.vueltoMet, mon = MET[vm].mon, monto = mon === 'USD' ? r2(dif / t) : r2(dif);
-      h = `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 num"><div class="flex justify-between text-emerald-800 font-bold text-lg"><span>Hay que dar vuelto</span><span>${fM(monto, mon)}</span></div>
-      <div class="flex items-center gap-2 mt-2 text-sm"><span>Darlo en:</span><select class="inp !py-1 !w-auto" onchange="S.cobro.vueltoMet=this.value;App.cobroCalc()">${['efectivo_bs', 'efectivo_usd', 'pago_movil'].map(id => `<option value="${id}" ${vm === id ? 'selected' : ''}>${MET[id].nombre}</option>`).join('')}</select></div></div>`;
+      if ($('#vueltoBox')) { App.vueltoPintar(dif, t); $('#btnConf') && ($('#btnConf').disabled = false); return; }
+      const c = S.cobro; c.vUsd = c.vUsd ?? ''; c.vBsMet = c.vBsMet || 'efectivo_bs';
+      h = `<div id="vueltoBox" class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 num"><div class="flex justify-between text-emerald-800 font-bold text-lg"><span>Hay que dar vuelto</span><span id="vTot"></span></div>
+      <div class="text-xs text-emerald-800 mb-2">Escribe lo que le das de verdad. Puede ser parte en dólares y parte en bolívares.</div>
+      <div class="grid grid-cols-2 gap-2"><div><label class="text-[11px] font-semibold text-stone-600">En dólares ($)</label><input id="vUsd" class="inp !py-1.5 num font-bold" inputmode="decimal" placeholder="0" value="${esc(c.vUsd)}" oninput="S.cobro.vUsd=this.value;S.cobro.vBsMan=false;App.cobroCalc()"></div>
+      <div><label class="text-[11px] font-semibold text-stone-600">En bolívares (Bs)</label><input id="vBs" class="inp !py-1.5 num font-bold" inputmode="decimal" value="${c.vBsMan ? esc(c.vBs || '') : ''}" oninput="S.cobro.vBs=this.value;S.cobro.vBsMan=true;App.cobroCalc()"><select class="inp !py-1 !text-xs mt-1" onchange="S.cobro.vBsMet=this.value">${['efectivo_bs', 'pago_movil'].map(id => `<option value="${id}" ${c.vBsMet === id ? 'selected' : ''}>${MET[id].nombre}</option>`).join('')}</select></div></div>
+      <div class="flex gap-1.5 mt-2"><button type="button" class="chip !py-1 !px-2.5 bg-white border border-stone-300 text-xs" onclick="App.vueltoTodo('bs')">Todo en Bs</button><button type="button" class="chip !py-1 !px-2.5 bg-white border border-stone-300 text-xs" onclick="App.vueltoTodo('usd')">Todo en $</button></div>
+      <div id="vNota" class="text-xs mt-2"></div></div>`;
+      box.innerHTML = h; App.vueltoPintar(dif, t); if ($('#btnConf')) $('#btnConf').disabled = false; return;
     } else h = `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 flex items-center gap-2 text-emerald-800 font-bold">${ic('ok', 'w-5 h-5')}Monto exacto, listo para confirmar</div>`;
     box.innerHTML = h;
     const fi = S.cobro.lineas.some(l => l.metodo === 'fiado' && parseNum(l.monto) > 0);
@@ -1257,7 +1278,7 @@ const App = window.App = {
       if (fiado && !S.cliente) throw new Error('Elige el cliente para fiar');
       const clx = S.cliente ? cliente(S.cliente) : null;
       if (fiado && clx?.limite > 0 && (clx.deuda || 0) + fiado > clx.limite + 0.01) throw new Error(`Supera el límite de crédito de ${clx.nombre} (${fUSD(clx.limite)}; debe ${fUSD(clx.deuda || 0)})`);
-      let vuelto = null; if (dif > tol) { const vm = S.cobro.vueltoMet; vuelto = { metodo: vm, monto: MET[vm].mon === 'USD' ? r2(dif / t) : r2(dif) }; }
+      const vueltos = dif > tol ? App.vueltoPartes(dif, t) : []; const vuelto = vueltos[0] || null;
       const cl = S.cliente ? cliente(S.cliente) : null;
       const cd = S.cobro.cli || {}; const cNom = (cd.nombre || '').trim(), cDoc = (cd.doc || '').trim().toUpperCase(), cTel = (cd.tel || '').trim();
       if (cTel && !telWA(cTel)) throw new Error('El número de WhatsApp no parece válido. Ejemplo: 0414-1234567');
@@ -1266,7 +1287,7 @@ const App = window.App = {
       const id = DB.newId('ventas'), ts = Date.now(), dia = S.dia;
       const ed = S.editando ? await App.buscarVenta(S.editando.id) : null;
       if (S.editando && (!ed || ed.estado === 'anulada')) throw new Error('La factura que estabas editando ya fue anulada. Cancela la edición.');
-      const venta = { numero, ts, dia, ...(ed ? { reemplazaA: ed.numero } : {}), items: T.items.map(i => ({ id: i.id, nombre: i.p.nombre, cant: i.cant, precio: i.p.precio, costo: i.p.costo || 0, ...(i.p.porPeso ? { porPeso: true } : {}) })), subtotal: T.sub, descuento: T.desc, total: T.total, tasa: t, totalBs: T.totalBs, costoTotal: T.costo, pagos, vuelto, cliente: datosCli, estado: 'ok', usuario: S.usuario };
+      const venta = { numero, ts, dia, ...(ed ? { reemplazaA: ed.numero } : {}), items: T.items.map(i => ({ id: i.id, nombre: i.p.nombre, cant: i.cant, precio: i.p.precio, costo: i.p.costo || 0, ...(i.p.porPeso ? { porPeso: true } : {}) })), subtotal: T.sub, descuento: T.desc, total: T.total, tasa: t, totalBs: T.totalBs, costoTotal: T.costo, pagos, vuelto, ...(vueltos.length > 1 ? { vueltos } : {}), cliente: datosCli, estado: 'ok', usuario: S.usuario };
       const extraCli = cl && cTel && !cl.tel ? [{ op: 'update', c: 'clientes', id: cl.id, data: { tel: cTel } }] : [];
       const ops = [...extraCli, ...(ed ? opsAnulacion(ed, 'Editada: reemplazada por la factura N° ' + (typeof numero === 'number' ? pad(numero) : numero), ts, { reemplazadaPor: numero }) : []), { op: 'set', c: 'ventas', id, data: venta }];
       if (!S.caja) ops.push({ op: 'set', c: 'cajas', id: dia, data: { dia, estado: 'abierta', apertura: { usd: 0, bs: 0, ts, usuario: S.usuario, auto: true } } });
@@ -1275,7 +1296,7 @@ const App = window.App = {
         ops.push({ op: 'set', c: 'movimientos', id: DB.newId('movimientos'), data: { productoId: it.id, nombre: it.nombre, tipo: 'venta', cant: -it.cant, costo: it.costo, ref: 'Factura ' + (typeof numero === 'number' ? pad(numero) : numero), ts, dia, usuario: S.usuario } });
       }
       const pm = {}; pagos.forEach(p => pm[p.metodo] = INC(p.monto));
-      ops.push({ op: 'merge', c: 'resumenes', id: dia, data: { dia, n: INC(1), total: INC(T.total), totalBs: INC(T.totalBs), costo: INC(T.costo), porMetodo: pm, ...(vuelto ? { vueltos: { [vuelto.metodo]: INC(vuelto.monto) } } : {}) } });
+      ops.push({ op: 'merge', c: 'resumenes', id: dia, data: { dia, n: INC(1), total: INC(T.total), totalBs: INC(T.totalBs), costo: INC(T.costo), porMetodo: pm, ...(vueltos.length ? { vueltos: Object.fromEntries(vueltos.map(x => [x.metodo, INC(x.monto)])) } : {}) } });
       if (fiado) {
         ops.push({ op: 'update', c: 'clientes', id: cl.id, data: { deuda: INC(fiado), ultimaCompra: ts } });
         ops.push({ op: 'set', c: 'abonos', id: DB.newId('abonos'), data: { tipo: 'cargo', clienteId: cl.id, clienteNombre: cl.nombre, monto: fiado, metodo: 'fiado', usd: fiado, ventaId: id, numero, dia, ts, usuario: S.usuario } });
@@ -1289,7 +1310,7 @@ const App = window.App = {
   mostrarFactura(v, nueva) {
     const tel = telWA(v.cliente?.tel);
     openModal(`${mHead(nueva ? 'Venta registrada' : 'Factura N° ' + esc(nFact(v)), fFechaHora(v.ts))}<div class="p-5">
-      ${nueva && v.vuelto?.monto > 0 ? `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 mb-4 text-center"><div class="text-xs font-bold uppercase text-emerald-700">Vuelto a entregar</div><div class="text-3xl font-extrabold num text-emerald-800">${fM(v.vuelto.monto, MET[v.vuelto.metodo].mon)}</div><div class="text-xs text-emerald-700">${MET[v.vuelto.metodo].nombre}</div></div>` : ''}
+      ${nueva && vueltosDe(v).length ? `<div class="rounded-xl bg-emerald-50 border border-emerald-200 p-3 mb-4 text-center"><div class="text-xs font-bold uppercase text-emerald-700">Vuelto a entregar</div>${vueltosDe(v).map(x => `<div class="text-3xl font-extrabold num text-emerald-800">${fM(x.monto, MET[x.metodo].mon)}</div><div class="text-xs text-emerald-700">${MET[x.metodo].nombre}</div>`).join('')}</div>` : ''}
       <div class="rounded-xl border border-dashed border-stone-300 p-4 bg-stone-50/50 ${v.estado === 'anulada' ? 'opacity-60' : ''}">${htmlFactura(v)}</div>
       ${v.estado === 'anulada' ? `<div class="mt-3 text-sm text-red-600">Anulada ${v.anuladaTs ? fFechaHora(v.anuladaTs) : ''} por ${esc((v.anuladaPor || '').split('@')[0])} — ${esc(v.motivoAnul || '')}</div>` : ''}${v.reemplazaA ? `<div class="mt-3 text-sm text-stone-600">Esta factura corrige a la N° ${esc(typeof v.reemplazaA === 'number' ? pad(v.reemplazaA) : v.reemplazaA)}.</div>` : ''}
       <div class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
