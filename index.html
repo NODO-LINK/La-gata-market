@@ -62,9 +62,9 @@ tailwind.config = { theme: { extend: {
   #printArea.ticket80 { width:80mm; padding:2mm 4mm 4mm; font-size:13px; }
   #printArea.carta { width:100%; font-family:Inter, sans-serif; font-size:12px; }
   #printArea.medir { display:block !important; position:absolute; left:-10000px; top:0; }
-  #nodiBtn.escucha { background:#16A34A; color:#fff; animation: nodiPulso 1.6s infinite; }
+  #nodiBtn.escucha { background:#16A34A; color:#fff; animation: nodiPulso 1.8s infinite; }
   #nodiBtn.oye { background:#DC2626; color:#fff; }
-  @keyframes nodiPulso { 0% { box-shadow:0 0 0 0 rgba(22,163,74,.55); } 70% { box-shadow:0 0 0 18px rgba(22,163,74,0); } 100% { box-shadow:0 0 0 0 rgba(22,163,74,0); } }
+  @keyframes nodiPulso { 0% { box-shadow:0 0 0 0 rgba(22,163,74,.55); } 70% { box-shadow:0 0 0 8px rgba(22,163,74,0); } 100% { box-shadow:0 0 0 0 rgba(22,163,74,0); } }
   @media print {
     html, body { margin:0 !important; padding:0 !important; background:#fff !important; }
     body > *:not(#printArea) { display:none !important; }
@@ -90,6 +90,7 @@ tailwind.config = { theme: { extend: {
     <div class="flex items-center gap-3 px-3 sm:px-5 h-14 overflow-visible">
       <img src="" data-logo class="w-11 h-11 rounded-full bg-white ring-2 ring-white shadow" alt="La Gata">
       <div class="leading-tight mr-auto"><div class="font-extrabold text-tinta text-lg whitespace-nowrap" id="hdrNombre">La Gata</div><div class="text-[11px] text-tinta/70 -mt-0.5 hidden sm:block">Mini Market</div></div>
+      <button id="nodiBtn" class="hidden btn btn-sm bg-white/70 text-tinta !px-2.5 relative" title="Nodi: toca para activar o desactivar"><svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg></button>
       <button id="telPill" onclick="App.salirTelefono()" class="hidden btn btn-sm bg-tinta text-gata-300 !px-2.5" title="Modo teléfono: solo Vender e Inventario"></button>
       <button id="tasaPill" onclick="App.modalTasa()" class="btn btn-sm bg-white/90 hover:bg-white text-tinta num"></button>
     </div>
@@ -104,7 +105,7 @@ tailwind.config = { theme: { extend: {
 <div id="modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4" onmousedown="if(event.target===this)App.closeModal()">
   <div id="modalBox" class="bg-white w-full sm:rounded-2xl rounded-t-2xl max-h-[92vh] overflow-y-auto scroll-thin fade-in shadow-2xl"></div>
 </div>
-<button id="nodiBtn" class="hidden fixed right-4 bottom-[150px] lg:bottom-6 z-[45] rounded-full shadow-xl border-4 border-white bg-tinta text-gata-300 w-16 h-16 flex flex-col items-center justify-center" title="Pregúntale a Nodi"><svg viewBox="0 0 24 24" class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></svg><span class="text-[10px] font-extrabold -mt-0.5">NODI</span></button>
+<div id="nodiBurbuja" class="hidden fixed left-1/2 -translate-x-1/2 top-[62px] z-[70] w-[94vw] max-w-md"></div>
 <div id="toasts" class="fixed bottom-20 lg:bottom-4 right-3 z-[60] flex flex-col gap-2 items-end"></div>
 <div id="tip"></div>
 <div id="printArea"></div>
@@ -1349,7 +1350,7 @@ const App = window.App = {
     if (!(await pedirPin('salir del modo teléfono'))) return;
     localStorage.removeItem('lagata_modo'); location.href = location.pathname + '#dashboard'; location.reload();
   },
-  nodiAgregar(id) { closeModal(); if (S.view !== 'vender') { location.hash = 'vender'; setTimeout(() => App.add(id), 350); } else App.add(id); },
+  nodiAgregar(id) { $('#nodiBurbuja').classList.add('hidden'); closeModal(); if (S.view !== 'vender') { location.hash = 'vender'; setTimeout(() => App.add(id), 350); } else App.add(id); },
   async enviarWA(id) {
     const v = await App.buscarVenta(id); if (!v) return;
     const escrito = $('#waTel')?.value.trim();
@@ -1725,16 +1726,20 @@ function descargarCSV(nombre, rows, puntoDecimal) { const sep = puntoDecimal ? '
 const Nodi = {
   SR: window.SpeechRecognition || window.webkitSpeechRecognition,
   rec: null, siempre: false, hablando: false, esperando: false, timer: null,
-  WAKE: /\b(nodi|nody|nodis|nodie|noddy|nodhi|nori|no di|lodi|rody)\b[\s,.:]*/i,
+  WAKE: /\b(nodi|nody|nodis|nodie|noddy|nodhi|nodí|nori|no di|lodi|rody|jodi|yodi|godi)\b[\s,.:!¿?]*/i,
+  corriendo: false,
   init() {
     const b = $('#nodiBtn'); if (!this.SR || !b) return;
     b.classList.remove('hidden');
-    let pres = null;
-    b.addEventListener('click', () => { if (this.siempre) return this.panelSiempre(); this.escucharUnaVez(); });
-    b.addEventListener('contextmenu', e => { e.preventDefault(); this.panelSiempre(); });
-    b.addEventListener('touchstart', () => { pres = setTimeout(() => { pres = 'largo'; this.panelSiempre(); }, 700); }, { passive: true });
-    b.addEventListener('touchend', e => { if (pres === 'largo') e.preventDefault(); clearTimeout(pres); pres = null; });
-    if (localStorage.getItem('lagata_nodi_siempre') === '1') setTimeout(() => this.activarSiempre(true), 1500);
+    b.addEventListener('click', () => this.activarSiempre(!this.siempre));
+    const pref = localStorage.getItem('lagata_nodi_siempre');
+    const on = pref === '1' || (pref === null && MODO_TEL());
+    // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
+    const despertar = () => { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
+    document.addEventListener('pointerdown', despertar, { once: true, capture: true });
+    if (on) this.activarSiempre(true, true);
+    // si la pantalla vuelve a estar visible, retomar la escucha
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && this.siempre && !this.corriendo) this.ciclo(); });
   },
   nuevo(continuo) {
     const r = new this.SR(); r.lang = 'es-VE'; r.interimResults = true; r.continuous = continuo; r.maxAlternatives = 1; return r;
@@ -1750,6 +1755,7 @@ const Nodi = {
     r.onend = () => { $('#nodiBtn').classList.remove('oye'); if (final) this.responder(final, true); };
     try { r.start(); } catch {}
   },
+  permisoPend: false,
   sinPermiso() { toast('Nodi necesita permiso para usar el micrófono. Actívalo en el candado de la barra de direcciones.', 'err'); },
   panelSiempre() {
     openModal(`${mHead('Nodi', 'Asistente de voz de la tienda')}<div class="p-5 space-y-3 text-sm">
@@ -1757,14 +1763,15 @@ const Nodi = {
       <button class="btn ${this.siempre ? 'btn-r' : 'btn-wa'} w-full !py-3" onclick="App.closeModal();Nodi.activarSiempre(${!this.siempre})">${this.siempre ? 'Dejar de escuchar' : 'Escuchar siempre: responde cuando digan «Nodi…»'}</button>
       <div class="rounded-xl bg-gata-50 border border-gata-200 p-3 text-xs text-stone-600 leading-relaxed"><b>Puedes preguntar:</b><br>«Nodi, ¿cuánto cuesta el arroz?»<br>«Nodi, ¿cuántas harinas quedan?»<br>«Nodi, ¿cuánto son tres maltas?»<br>«Nodi, ¿a cómo está el dólar?»<br><span class="text-stone-500">Con «escuchar siempre» la página debe quedar abierta en pantalla.</span></div></div>`, 'sm:max-w-sm');
   },
-  activarSiempre(on) {
+  activarSiempre(on, silencioso) {
     this.siempre = on; localStorage.setItem('lagata_nodi_siempre', on ? '1' : '0');
-    const b = $('#nodiBtn'); b.classList.toggle('escucha', on);
-    if (!on) { try { this.rec && this.rec.abort(); } catch {} this.rec = null; toast('Nodi dejó de escuchar'); return; }
-    toast('Nodi está escuchando. Di «Nodi» y tu pregunta.', 'ok'); this.ciclo();
+    $('#nodiBtn').classList.toggle('escucha', on);
+    if (!on) { try { this.rec && this.rec.abort(); } catch {} this.rec = null; if (!silencioso) toast('Nodi apagada. Toca el micrófono de arriba para encenderla.'); return; }
+    if (!silencioso) toast('Nodi está atenta: di «Nodi» y tu pregunta.', 'ok');
+    this.ciclo();
   },
   ciclo() {
-    if (!this.siempre || this.hablando) return;
+    if (!this.siempre || this.hablando || this.corriendo) return;
     const r = this.rec = this.nuevo(true);
     r.onresult = e => {
       const x = e.results[e.results.length - 1]; if (!x.isFinal) return;
@@ -1775,8 +1782,9 @@ const Nodi = {
       if (resto.length > 2) this.responder(resto);
       else { this.esperando = true; this.decir('¿Dime?'); this.timer = setTimeout(() => this.esperando = false, 9000); }
     };
-    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.sinPermiso(); this.activarSiempre(false); } };
-    r.onend = () => { if (this.siempre && !this.hablando) setTimeout(() => this.ciclo(), 350); };
+    r.onerror = e => { if (e.error === 'not-allowed' || e.error === 'service-not-allowed') { this.corriendo = false; this.permisoPend = true; } };
+    r.onstart = () => { this.corriendo = true; };
+    r.onend = () => { this.corriendo = false; if (this.siempre && !this.hablando && !document.hidden) setTimeout(() => this.ciclo(), 300); };
     try { r.start(); } catch {}
   },
   decir(txt) {
@@ -1790,7 +1798,7 @@ const Nodi = {
   },
   // ---- entender la pregunta ----
   NUM: { un: 1, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, quince: 15, veinte: 20, media: 0.5, medio: 0.5 },
-  STOP: new Set('nodi nody el la los las lo de del al a un una unos unas que cuanto cuanta cuantos cuantas cuesta cuestan vale valen sale salen precio precios es son esta estan hay queda quedan tenemos tienes tiene me dime dice decir por favor y o con en para cual cuales ahi oye mira bueno ok sabes la le les se su sus mi mis tu kilo kilos gramos litro litros unidad unidades paquete'.split(' ')),
+  STOP: new Set('nodi nody el la los las lo de del al a un una unos unas que cuanto cuanta cuantos cuantas cuesta cuestan vale valen sale salen precio precios es son esta estan hay queda quedan tenemos tienes tiene me dime dice decir por favor y o con en para cual cuales ahi oye mira eso esa ese esto este esta como bueno ok sabes la le les se su sus mi mis tu kilo kilos gramos litro litros unidad unidades paquete'.split(' ')),
   raiz: w => w.replace(/(es|s)$/, ''),
   buscar(t) {
     const toks = norm(t).replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(w => w && !this.STOP.has(w) && !this.NUM[w] && !/^\d+$/.test(w));
@@ -1809,7 +1817,7 @@ const Nodi = {
   usd(n) { const d = Math.floor(n + 1e-9), c = Math.round((n - d) * 100); return d ? `${d} dólar${d === 1 ? '' : 'es'}${c ? ' con ' + c : ''}` : `${c} centavos de dólar`; },
   responder(texto, conPanel) {
     const t = norm(texto), tz = tasaV();
-    const out = (habla, html) => { this.decir(habla); if (!conPanel && !$('#modal').classList.contains('hidden') && !$('#nodiRes')) toast('Nodi: ' + habla); else this.panel(texto, habla, html); };
+    const out = (habla, html) => { this.decir(habla); if (conPanel && $('#nodiRes')) this.panel(texto, habla, html); else this.burbuja(texto, habla, html); };
     if (/\b(dolar|tasa|cambio|bcv)\b/.test(t) && !this.buscar(t.replace(/\b(dolar|tasa|cambio|bcv|dolares)\b/g, '')).length)
       return out(tz ? `El dólar está a ${String(tz).replace('.', ' con ')} bolívares.` : 'Todavía no han puesto la tasa de hoy.', '');
     // cantidad pedida ("cuánto son tres maltas", "2 harinas")
@@ -1826,6 +1834,16 @@ const Nodi = {
     if (l.length > 4) habla += ` Hay ${l.length - 4} más en la pantalla.`;
     const html = `<div class="space-y-2">${l.slice(0, 8).map(p => `<div class="rounded-xl border border-stone-200 p-3 flex items-center gap-3"><div class="flex-1 min-w-0"><div class="font-semibold leading-tight">${esc(p.nombre)}</div><div class="num text-sm"><b>${fBs(p.precio * tz)}</b>${p.porPeso ? '/kg' : ''} · ${fUSD(p.precio)}</div><div class="text-xs text-stone-500">Hay ${p.porPeso ? fCant(p.stock || 0, true) : fQ(r3(p.stock || 0))}</div></div><button class="btn btn-sm btn-y" onclick="App.nodiAgregar('${p.id}')">${ic('carrito', 'w-3.5 h-3.5')}Vender</button></div>`).join('')}</div>`;
     out(habla, html);
+  },
+  burbuja(preg, habla, html) {
+    const b = $('#nodiBurbuja'); clearTimeout(this.tb);
+    b.innerHTML = `<div class="fade-in rounded-2xl bg-white border-2 border-tinta shadow-2xl p-3">
+      <div class="flex items-start gap-2"><div class="w-8 h-8 rounded-full bg-tinta text-gata-300 flex items-center justify-center shrink-0">${ic('mensaje', 'w-4 h-4')}</div>
+        <div class="flex-1 min-w-0"><div class="text-[11px] text-stone-500 truncate">«${esc(preg)}»</div><div class="text-sm font-semibold leading-snug">${esc(habla)}</div></div>
+        <button class="text-stone-400 p-1" onclick="document.getElementById('nodiBurbuja').classList.add('hidden')">${ic('cerrar', 'w-4 h-4')}</button></div>
+      ${html && html.includes('App.nodiAgregar') ? `<div class="mt-2 max-h-[38vh] overflow-y-auto scroll-thin">${html}</div>` : ''}</div>`;
+    b.classList.remove('hidden');
+    this.tb = setTimeout(() => b.classList.add('hidden'), 12000);
   },
   panel(preg, habla, html) {
     if (!$('#nodiRes')) openModal(`${mHead('Nodi', 'Asistente de voz')}<div class="p-5"><div id="nodiTxt"></div><div id="nodiRes"></div></div>`, 'sm:max-w-md');
