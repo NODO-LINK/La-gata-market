@@ -612,7 +612,7 @@ VIEWS.vender = {
     S._vAvisos = avisos.join('');
     return `<div id="vAvisos">${avisos.join('')}</div><div class="grid lg:grid-cols-[1fr_400px] gap-4">
       <div class="min-w-0">
-        ${numPaso(1, 'Agrega los productos')}
+        <div class="flex items-start justify-between gap-2">${numPaso(1, 'Agrega los productos')}<button class="btn btn-sm btn-w shrink-0" onclick="App.venderEfectivo()" ${cajaCerrada() ? 'disabled' : ''}>${ic('billete', 'w-4 h-4')}Vender efectivo</button></div>
         <div class="relative mb-3"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400">${ic('buscar', 'w-5 h-5')}</span><input id="posBusq" class="inp !pl-11 !py-3 !text-base" placeholder="Escribe el nombre del producto" value="${esc(S.busq)}" autocomplete="off" oninput="App.posBuscar(this.value)" onkeydown="App.posEnter(event)"></div>
         <div id="posCats" class="flex gap-1.5 overflow-x-auto scroll-thin pb-2 mb-2"></div>
         <div id="posGrid" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-2.5"></div>
@@ -824,7 +824,7 @@ VIEWS.caja = {
       <button class="btn btn-y" onclick="App.abrirCaja()">${ic('abierto')}Abrir caja</button></div>`;
     else {
       const acciones = etapa === 2
-        ? `<div class="card p-4 mb-4 flex flex-wrap items-center gap-2"><div class="text-sm text-stone-600 mr-auto">Caja abierta desde las <b>${fHora(cj.apertura.ts)}</b> · empezó con ${fUSD(cj.apertura.usd)} y ${fBs(cj.apertura.bs)}</div><button class="btn btn-w" onclick="App.movCaja('egreso')">${ic('salida')}Registrar gasto</button><button class="btn btn-w" onclick="App.movCaja('ingreso')">${ic('entrada')}Registrar ingreso</button><button class="btn btn-d" onclick="App.cierre()">${ic('candado')}Cerrar caja del día</button></div>`
+        ? `<div class="card p-4 mb-4 flex flex-wrap items-center gap-2"><div class="text-sm text-stone-600 mr-auto">Caja abierta desde las <b>${fHora(cj.apertura.ts)}</b> · empezó con ${fUSD(cj.apertura.usd)} y ${fBs(cj.apertura.bs)}</div><button class="btn btn-w" onclick="App.movCaja('egreso')">${ic('salida')}Registrar gasto</button><button class="btn btn-w" onclick="App.movCaja('ingreso')">${ic('entrada')}Registrar ingreso</button><button class="btn btn-w" onclick="App.venderEfectivo()">${ic('billete')}Vender efectivo</button><button class="btn btn-d" onclick="App.cierre()">${ic('candado')}Cerrar caja del día</button></div>`
         : `<div class="card p-4 mb-4 flex flex-wrap items-center gap-2"><div class="text-sm text-stone-600 mr-auto">Caja cerrada a las <b>${fHora(cj.cierre.ts)}</b> por ${esc((cj.cierre.usuario || '').split('@')[0])}</div><button class="btn btn-y" onclick="App.imprimirCierre('${S.dia}')">${ic('imprimir')}Imprimir cierre</button><button class="btn btn-w" onclick="App.reabrirCaja()">${ic('abierto')}Reabrir caja</button></div>`;
       cuerpo = `${acciones}
       ${etapa === 3 ? `<div class="card p-4 mb-4"><div class="font-bold mb-2">Resultado del cierre</div>${tablaCierre(cj.cierre)}${cj.cierre.resumen?.fiados ? htmlFiados({ ...cj.cierre.resumen.fiados, abonos: [] }) : ''}${cj.cierre.notas ? `<p class="text-sm mt-2 text-stone-600">Notas: ${esc(cj.cierre.notas)}</p>` : ''}</div>` : ''}
@@ -832,7 +832,7 @@ VIEWS.caja = {
       <div class="card overflow-x-auto mb-4"><div class="px-4 pt-4 font-bold">Lo que debe haber en cada forma de pago</div><div class="px-4 text-xs text-stone-500 mb-2">Se calcula solo con las ventas, vueltos, abonos, gastos e ingresos del día</div>
         <table class="tbl"><thead><tr><th>Forma de pago</th><th class="text-right">Inicio</th><th class="text-right">Ventas</th><th class="text-right">Vueltos</th><th class="text-right">Abonos</th><th class="text-right">Ingresos</th><th class="text-right">Gastos</th><th class="text-right">Debe haber</th></tr></thead><tbody>${filas}</tbody></table></div>
       <div class="grid lg:grid-cols-2 gap-4">
-        <div class="card p-4"><div class="font-bold mb-3">Gastos e ingresos de hoy</div>${S.cajaMov.length ? S.cajaMov.map(x => `<div class="flex justify-between gap-2 text-sm border-b border-stone-100 py-2"><span class="flex items-center gap-2"><span class="${x.tipo === 'ingreso' ? 'text-emerald-600' : 'text-red-600'}">${ic(x.tipo === 'ingreso' ? 'entrada' : 'salida')}</span>${esc(x.concepto)} <span class="text-xs text-stone-400">${fHora(x.ts)} · ${MET[x.metodo]?.corto}</span></span><span class="num font-semibold">${x.tipo === 'egreso' ? '−' : ''}${fM(x.monto, MET[x.metodo]?.mon)}</span></div>`).join('') : vacio('Sin gastos ni ingresos', 'caja')}</div>
+        <div class="card p-4"><div class="font-bold mb-3">Gastos e ingresos de hoy</div>${(() => { const ve = S.cajaMov.filter(x => x.efectivo && x.tipo === 'egreso'); return ve.length ? `<div class="rounded-xl bg-emerald-50 border border-emerald-100 p-3 mb-2 text-sm flex flex-wrap justify-between gap-2"><span><b>Venta de efectivo:</b> ${ve.length} ${ve.length === 1 ? 'vez' : 'veces'} · entregado ${['efectivo_bs', 'efectivo_usd'].map(mid => { const n = ve.filter(x => x.metodo === mid).reduce((a, x) => a + x.monto, 0); return n ? fM(n, MET[mid].mon) : ''; }).filter(Boolean).join(' + ')}</span><span class="num">Comisión ganada: <b>${fUSD(ve.reduce((a, x) => a + (x.efectivo.comisionUsd || 0), 0))}</b></span></div>` : ''; })()}${S.cajaMov.length ? S.cajaMov.map(x => `<div class="flex justify-between gap-2 text-sm border-b border-stone-100 py-2"><span class="flex items-center gap-2"><span class="${x.tipo === 'ingreso' ? 'text-emerald-600' : 'text-red-600'}">${ic(x.tipo === 'ingreso' ? 'entrada' : 'salida')}</span>${esc(x.concepto)} <span class="text-xs text-stone-400">${fHora(x.ts)} · ${MET[x.metodo]?.corto}</span></span><span class="num font-semibold">${x.tipo === 'egreso' ? '−' : ''}${fM(x.monto, MET[x.metodo]?.mon)}</span></div>`).join('') : vacio('Sin gastos ni ingresos', 'caja')}</div>
         <div class="card p-4"><div class="font-bold mb-3">Abonos de fiado recibidos hoy</div>${S.abonosHoy.filter(a => a.tipo === 'abono').length ? S.abonosHoy.filter(a => a.tipo === 'abono').map(a => `<div class="flex justify-between text-sm border-b border-stone-100 py-2"><span>${esc(a.clienteNombre)} <span class="text-xs text-stone-400">${fHora(a.ts)} · ${MET[a.metodo]?.corto}</span></span><span class="flex items-center gap-2"><span class="num font-semibold">${fM(a.monto, MET[a.metodo]?.mon)}</span>${cajaCerrada() ? '' : `<button class="btn btn-sm btn-w !px-2" title="Corregir abono" onclick="App.editarAbono('${a.id}')">${ic('editar', 'w-4 h-4')}</button>`}</span></div>`).join('') : vacio('Sin abonos hoy', 'libreta')}</div>
         <div class="card p-4 lg:col-span-2"><div class="font-bold">Quién se llevó fiado hoy</div>${htmlFiados({ ...fiadosDia(), abonos: [] })}</div>
       </div>`;
@@ -1642,6 +1642,44 @@ const App = window.App = {
     const usd = r2(parseNum($('#apUsd').value)), bs = r2(parseNum($('#apBs').value)); const ts = Date.now();
     await DB.commit([{ op: 'set', c: 'cajas', id: S.dia, data: { dia: S.dia, estado: 'abierta', apertura: { usd, bs, ts, usuario: S.usuario } } }]); toast('Caja abierta', 'ok');
     if (!S.tasa.valor || S.tasa.dia !== S.dia) App.modalTasa();
+  },
+  // «vender efectivo»: el cliente paga por pago móvil (u otro) y se le entregan billetes; la tienda cobra una comisión
+  venderEfectivo() {
+    if (cajaCerrada()) return toast('La caja de hoy está cerrada', 'err');
+    const t = tasaV(); if (!t) { toast('Primero fija la tasa del día', 'err'); return App.modalTasa(); }
+    const pct0 = S.tienda.comisionEfectivo ?? 10, cobros = METODOS.filter(m => !m.noCaja && !m.cash && S.tienda.metodos[m.id] !== false);
+    const disp = calcDia().m;
+    openModal(`${mHead('Vender efectivo', 'El cliente te paga (pago móvil, transferencia…) y tú le das los billetes')}<form class="p-5" id="veF">
+      <label class="lbl">¿Qué billetes le das?</label><div class="grid grid-cols-2 gap-2 mb-3">${['efectivo_bs', 'efectivo_usd'].map((mid, i) => `<label class="flex items-center gap-2 rounded-xl border border-stone-200 p-2.5 cursor-pointer has-[:checked]:border-gata-500 has-[:checked]:bg-gata-50"><input type="radio" name="veE" value="${mid}" ${i ? '' : 'checked'}><span class="text-sm font-semibold">${MET[mid].nombre}<span class="block text-[11px] font-normal text-stone-500 num">Hay ${fM(disp[mid].esperado, MET[mid].mon)}</span></span></label>`).join('')}</div>
+      <label class="lbl">Cuánto efectivo le das</label><input class="inp !text-xl num mb-3" id="veV" inputmode="decimal" autofocus required>
+      <div class="grid grid-cols-2 gap-3 mb-3"><div><label class="lbl">Comisión %</label><input class="inp num" id="veP" inputmode="decimal" value="${fN(pct0)}"></div><div><label class="lbl">Te paga por</label><select class="inp" id="veM">${cobros.map(m => `<option value="${m.id}">${m.nombre}</option>`).join('')}</select></div></div>
+      <label class="lbl">El cliente te paga</label><input class="inp !text-xl num mb-1" id="veC" inputmode="decimal"><div class="text-xs text-stone-500 mb-3" id="veEq">Se calcula solo; puedes cambiarlo si cobraste distinto.</div>
+      <label class="lbl">Referencia del pago</label><input class="inp mb-4" id="veR" placeholder="Últimos dígitos">
+      <div class="flex justify-end gap-2"><button type="button" class="btn btn-w" onclick="App.closeModal()">Cancelar</button><button class="btn btn-y">Registrar</button></div></form>`, 'sm:max-w-md');
+    let manual = false;
+    const enUsd = (v, mid) => MET[mid].mon === 'USD' ? v : v / t, deUsd = (u, mid) => MET[mid].mon === 'USD' ? u : u * t;
+    const leer = () => { const e = $('input[name=veE]:checked').value, m = $('#veM').value, v = r2(parseNum($('#veV').value)), pct = parseNum($('#veP').value) || 0; return { e, m, v, pct }; };
+    const calc = () => {
+      const { e, m, v, pct } = leer();
+      if (!manual) $('#veC').value = v ? fN(r2(deUsd(enUsd(v, e) * (1 + pct / 100), m))) : '';
+      const c = parseNum($('#veC').value), gan = c ? enUsd(c, m) - enUsd(v, e) : 0;
+      $('#veEq').innerHTML = v ? `Le das <b>${fM(v, MET[e].mon)}</b> · te paga <b>${fM(c, MET[m].mon)}</b> · ganas <b class="${gan < 0 ? 'text-red-600' : 'text-emerald-700'}">${fUSD(gan)} (${fBs(gan * t)})</b>${v > disp[e].esperado + 0.009 ? '<div class="text-red-600 mt-1">Ojo: en caja deberían quedar solo ' + fM(disp[e].esperado, MET[e].mon) + '.</div>' : ''}` : 'Se calcula solo; puedes cambiarlo si cobraste distinto.';
+    };
+    $('#veV').oninput = calc; $('#veP').oninput = () => { manual = false; calc(); }; $('#veM').onchange = () => { manual = false; calc(); };
+    document.querySelectorAll('input[name=veE]').forEach(x => x.onchange = () => { manual = false; calc(); });
+    $('#veC').oninput = () => { manual = true; calc(); };
+    $('#veF').onsubmit = async ev => {
+      ev.preventDefault(); const { e, m, v, pct } = leer(), c = r2(parseNum($('#veC').value)), ref = $('#veR').value.trim();
+      if (!(v > 0) || !(c > 0)) return toast('Escribe el efectivo que entregas y lo que paga el cliente', 'err');
+      const ts = Date.now(), grupo = DB.newId('cajamov'), comisionUsd = r2(enUsd(c, m) - enUsd(v, e));
+      const ef = { grupo, entrega: { metodo: e, monto: v }, cobro: { metodo: m, monto: c }, pct, tasa: t, comisionUsd, ref };
+      const ops = [
+        { op: 'set', c: 'cajamov', id: DB.newId('cajamov'), data: { dia: S.dia, ts, tipo: 'ingreso', metodo: m, monto: c, concepto: 'Venta de efectivo · cobrado' + (ref ? ' (ref ' + ref + ')' : ''), efectivo: ef, usuario: S.usuario } },
+        { op: 'set', c: 'cajamov', id: DB.newId('cajamov'), data: { dia: S.dia, ts: ts + 1, tipo: 'egreso', metodo: e, monto: v, concepto: 'Venta de efectivo · entregado', efectivo: ef, usuario: S.usuario } }];
+      if (!S.caja) ops.push({ op: 'set', c: 'cajas', id: S.dia, data: { dia: S.dia, estado: 'abierta', apertura: { usd: 0, bs: 0, ts, usuario: S.usuario, auto: true } } });
+      if (pct !== pct0) ops.push({ op: 'merge', c: 'config', id: 'tienda', data: { comisionEfectivo: pct } });
+      await DB.commit(ops); closeModal(); toast(`Listo: entregaste ${fM(v, MET[e].mon)} y ganaste ${fUSD(comisionUsd)}`, 'ok');
+    };
   },
   movCaja(tipo) {
     openModal(`${mHead(tipo === 'ingreso' ? 'Registrar ingreso' : 'Registrar gasto', tipo === 'ingreso' ? 'Dinero que entra sin ser venta (ej: aporte del dueño, sencillo)' : 'Dinero que sale (pago a proveedor, servicios, retiro del dueño)')}<form class="p-5" id="mcF"><label class="lbl">Concepto</label><input class="inp mb-3" id="mcC" list="dlConc" required autofocus><datalist id="dlConc">${(tipo === 'egreso' ? ['Pago a proveedor', 'Retiro del dueño', 'Pago de luz', 'Pago de agua', 'Transporte / flete', 'Bolsas y empaques', 'Sueldo / pago a empleado', 'Comida'] : ['Aporte del dueño', 'Sencillo para vueltos', 'Otro ingreso']).map(x => `<option>${x}</option>`).join('')}</datalist>
