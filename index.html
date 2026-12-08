@@ -1740,7 +1740,7 @@ const Nodi = {
     const pref = localStorage.getItem('lagata_nodi_siempre');
     const on = pref === '1' || (pref === null && MODO_TEL());
     // Chrome pide un primer toque en la página para poder hablar: al primer toque se "despierta" la voz y el micrófono
-    const despertar = () => { this.permisoPend = false; this.desbloquear(); if (this.siempre && !this.corriendo) this.ciclo(); };
+    const despertar = () => { this.permisoPend = false; this.desbloquear(); try { this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)(); this.ctx.resume(); } catch {} if (this.siempre && !this.corriendo) this.ciclo(); };
     document.addEventListener('pointerdown', despertar, { once: true, capture: true });
     setInterval(() => { try { this.precalentar(); } catch {} }, 20000); setTimeout(() => this.precalentar(), 6000);
     if (on) this.activarSiempre(true, true);
@@ -1789,11 +1789,12 @@ const Nodi = {
       if ((this.hablando || Date.now() - (this.finHabla || 0) < 500) && !this.WAKE.test(t)) return; // no escucharse a sí misma
       if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); const m0 = t.match(this.WAKE); return this.responder(m0 ? t.slice(m0.index + m0[0].length).trim() || t : t); }
       const m = t.match(this.WAKE); if (!m) return;
+      if (this._tinIdx !== idx + ':' + (this.ultimoInicio || 0)) { this._tinIdx = idx + ':' + (this.ultimoInicio || 0); this.tin(); }
       const resto = t.slice(m.index + m[0].length).trim();
       if (resto.length > 2) {
         // ¿ya se entiende la pregunta? responder sin esperar el silencio final
         if (final) { hechos.add(idx, t); clearTimeout(tParcial); return this.responder(resto); }
-        if (this.entiende(resto)) { clearTimeout(tParcial); tParcial = setTimeout(() => { if (!hechos.has(idx, t)) { hechos.add(idx, t); this.responder(resto); } }, 480); }
+        if (this.entiende(resto)) { clearTimeout(tParcial); tParcial = setTimeout(() => { if (!hechos.has(idx, t)) { hechos.add(idx, t); this.responder(resto); } }, 350); }
       } else if (final) { hechos.add(idx, t); this.esperando = true; this.decir(this.al(['¿Dime?', '¿Sí? Dime.', 'Aquí estoy, dime.'])); this.timer = setTimeout(() => this.esperando = false, 9000); }
     };
     r.onresult = e => { for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -1818,7 +1819,7 @@ const Nodi = {
   puntaje(t) { const l = this.buscar(t, true); return l.length ? l[0]._h * 10 - Math.min(l.length, 9) : 0; },
   entiende(t) { const n = norm(t); if (/\b(mas|menos|entre|dividido|por ciento|vuelto|agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|borra|cancela|suma|resta|multiplica|convierte)\b|[+*/x-]/.test(n)) return false; return /\b(dolar|tasa|bcv)\b/.test(n) || this.buscar(n).length > 0; },
   CALLA: /\b(silencio|callate|calla|cayate|basta|ya basta|shh+|chis|para ya|deja de hablar)\b/,
-  callar() { try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
+  callar() { this.turno = (this.turno || 0) + 1; try { this.player && this.player.pause(); } catch {} this.hablando = false; this.finHabla = Date.now(); $('#nodiBurbuja').classList.add('hidden'); },
   al: l => l[Math.floor(Math.random() * l.length)],
   vigilante: setInterval(() => { try { if (Nodi.siempre && !Nodi.corriendo && !document.hidden && !Nodi.permisoPend) Nodi.ciclo(); } catch {} }, 2500),
   VOZ_URL: 'https://guajiranetwork.ve/nodi/tts?t=',
@@ -1830,26 +1831,46 @@ const Nodi = {
     return this.player;
   },
   desbloquear() { const a = this.reproductor(); try { a.src = this.SILENCIO; a.play().then(() => a.pause()).catch(() => {}); } catch {} },
-  decir(txt) {
+  mem: new Map(),
+  CACHE: 'nodi-voz-v2',
+  async vozLocal(url) {
+    if (this.mem.has(url)) return this.mem.get(url);
+    try { const c = await caches.open(this.CACHE); const r = await c.match(url); if (r) { const u = URL.createObjectURL(await r.blob()); this.mem.set(url, u); return u; } } catch {}
+    return null;
+  },
+  async guardarVoz(url) {
+    try { const c = await caches.open(this.CACHE); if (await c.match(url)) return true; const r = await fetch(url, { mode: 'cors' }); if (r.ok) { await c.put(url, r); return true; } } catch {}
+    return false;
+  },
+  async decir(txt) {
     const a = this.reproductor(); try { a.pause(); } catch {}
-    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); };
+    this.hablando = true; const fin = () => { this.hablando = false; this.finHabla = Date.now(); clearTimeout(this.tVoz); $('#nodiBtn').classList.remove('oye'); };
     clearTimeout(this.tVoz); this.tVoz = setTimeout(fin, 15000);
+    const url = this.VOZ_URL + encodeURIComponent(txt), mi = this.turno = (this.turno || 0) + 1;
+    const local = await this.vozLocal(url); if (mi !== this.turno) return;
     a.onended = fin; a.onerror = fin;
-    a.src = this.VOZ_URL + encodeURIComponent(txt);
+    a.src = local || url;
     a.play().catch(fin);  // si no se puede sonar, la respuesta igual queda escrita en la burbuja
+    if (!local) setTimeout(() => this.guardarVoz(url), 1500); // la próxima vez sale del teléfono
+  },
+  // "tin" corto apenas oye "Nodi", para saber que escuchó (sonido local, instantáneo)
+  tin() {
+    try {
+      const ctx = this.ctx = this.ctx || new (window.AudioContext || window.webkitAudioContext)();
+      const t0 = ctx.currentTime;
+      [[880, 0], [1320, 0.07]].forEach(([f, d]) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t0 + d); g.gain.linearRampToValueAtTime(0.18, t0 + d + 0.01); g.gain.exponentialRampToValueAtTime(0.001, t0 + d + 0.12); o.connect(g).connect(ctx.destination); o.start(t0 + d); o.stop(t0 + d + 0.13); });
+    } catch {}
+    $('#nodiBtn').classList.add('oye');
   },
   // frase fija para cada precio: así el servidor la tiene lista y responde al instante
   frasePrecio(p, tz) { return `${this.hablarNombre(p.nombre)} está en ${this.bs(p.precio * tz)}${p.porPeso ? ' el kilo' : ''}.`; },
   async precalentar() {
     const tz = tasaV(); if (!tz || !this.siempre || this.calentando) return;
-    const clave = 'nodi_pre_' + S.dia + '_' + tz + '_' + S.productos.length; if (localStorage.getItem('nodi_pre') === clave) return;
+    const clave = 'nodi_pre3_' + S.dia + '_' + tz + '_' + S.productos.length; if (localStorage.getItem('nodi_pre') === clave) return;
     this.calentando = true;
     const frases = ['¿Dime?', '¿Sí? Dime.', 'Aquí estoy, dime.', 'La venta está vacía todavía.', 'Ay, eso no lo tengo anotado. ¿Me lo repites?', ...S.productos.filter(p => p.activo !== false).map(p => this.frasePrecio(p, tz))];
-    for (const f of frases) {
-      if (document.hidden || tasaV() !== tz) break;
-      try { await fetch(this.VOZ_URL + encodeURIComponent(f), { mode: 'no-cors', cache: 'no-store' }); } catch {}
-      await sleep(200);
-    }
+    let i = 0; const trabajador = async () => { while (i < frases.length && !document.hidden && tasaV() === tz) { const f = frases[i++]; const ok = await this.guardarVoz(this.VOZ_URL + encodeURIComponent(f)); if (!ok) await sleep(800); } };
+    await Promise.all([trabajador(), trabajador(), trabajador()]); // 3 a la vez
     if (tasaV() === tz && !document.hidden) localStorage.setItem('nodi_pre', clave);
     this.calentando = false;
   },
