@@ -1786,6 +1786,7 @@ const Nodi = {
   panelSiempre() {
     openModal(`${mHead('Nodi', 'Asistente de voz de la tienda')}<div class="p-5 space-y-3 text-sm">
       <button class="btn btn-y w-full !py-3" onclick="App.closeModal();Nodi.escucharUnaVez()">${ic('mensaje')}Preguntar ahora</button>
+      <button class="btn w-full !py-3 bg-white border border-stone-300" onclick="localStorage.setItem('lagata_nodi_libre', Nodi.libre() ? '0' : '1');App.closeModal();toast(Nodi.libre() ? 'Nodi responde las preguntas de precio aunque no digan «Nodi».' : 'Nodi solo responde cuando digan «Nodi».','ok')">${this.libre() ? 'Ahora responde sin decir «Nodi» · cambiar a solo con «Nodi»' : 'Ahora solo responde con «Nodi» · cambiar a sin decir «Nodi»'}</button>
       <button class="btn ${this.siempre ? 'btn-r' : 'btn-wa'} w-full !py-3" onclick="App.closeModal();Nodi.activarSiempre(${!this.siempre})">${this.siempre ? 'Dejar de escuchar' : 'Escuchar siempre: responde cuando digan «Nodi…»'}</button>
       <div class="rounded-xl bg-gata-50 border border-gata-200 p-3 text-xs text-stone-600 leading-relaxed"><b>Puedes preguntar:</b><br>«Nodi, ¿cuánto cuesta el arroz?»<br>«Nodi, ¿cuántas harinas quedan?»<br>«Nodi, ¿cuánto son tres maltas?»<br>«Nodi, ¿a cómo está el dólar?»<br><span class="text-stone-500">Con «escuchar siempre» la página debe quedar abierta en pantalla.</span></div></div>`, 'sm:max-w-sm');
   },
@@ -1815,6 +1816,7 @@ const Nodi = {
       if ((this.hablando || Date.now() - (this.finHabla || 0) < 500) && !this.WAKE.test(t)) return; // no escucharse a sí misma
       if (this.esperando) { if (!final) return; hechos.add(idx, t); this.esperando = false; clearTimeout(this.timer); const m0 = t.match(this.WAKE); return this.responder(m0 ? t.slice(m0.index + m0[0].length).trim() || t : t); }
       const m = t.match(this.WAKE);
+      if (!m && final && this.libre() && Date.now() >= (this.charla || 0)) { const q = this.preguntaClara(this.mejorAlt(this._alts || [t])); if (q) { hechos.add(idx, t); return this.responder(q); } }
       if (!m) { if (final && Date.now() < (this.charla || 0)) { const q = this.seguimiento(this.mejorAlt(this._alts || [t])); if (q) { hechos.add(idx, t); if (q === '__calla') return this.cerrarCharla(); return this.responder(q); } } return; }
       if (pend && final) { clearTimeout(pend.timer); pend = null; } // nueva pregunta: olvidar la que estaba esperando
       if (this._tinIdx !== idx + ':' + (this.ultimoInicio || 0)) { this._tinIdx = idx + ':' + (this.ultimoInicio || 0); this.tin(); }
@@ -1855,6 +1857,17 @@ const Nodi = {
   abrirVentana() { if (!this.siempre) return; this.charla = Date.now() + 12000; $('#nodiBtn').classList.add('charla'); clearTimeout(this.tCharla); this.tCharla = setTimeout(() => this.cerrarCharla(), 12000); },
   cerrarCharla() { this.charla = 0; clearTimeout(this.tCharla); $('#nodiBtn')?.classList.remove('charla'); },
   // ¿lo que dijeron sin «Nodi» es una pregunta de seguimiento? (si es conversación con un cliente, se ignora)
+  // sin decir «Nodi»: responder solo preguntas claras de precio, existencia, dólar o cuentas
+  libre() { return localStorage.getItem('lagata_nodi_libre') !== '0'; },
+  preguntaClara(t) {
+    const q = norm(t).replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q || q.split(' ').length > 12) return null;
+    if (/\b(cuanto|cuanta) (es|son|da|seria|serian)\b/.test(q) && this.calcular(q)) return q;
+    if (/\b(a como|en cuanto|cuanto) (esta|anda|amanecio)\b.*\b(dolar|tasa|bcv)\b/.test(q)) return q;
+    const pregunta = /\b(cuanto|cuanta|cuantos|cuantas|que|a como|en cuanto)\b.*\b(cuesta|cuestan|vale|valen|sale|salen|precio|queda|quedan|hay|tenemos|esta|estan)\b/.test(q) || /^(precio|el precio|cual es el precio)\b/.test(q) || /\b(hay|queda|quedan|tienes|tienen)\b.*\b(todavia|aun)\b/.test(q);
+    if (pregunta && this.buscar(q).length) return q;
+    return null;
+  },
   seguimiento(t) {
     let q = norm(t).replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
     if (this.CALLA.test(q) || /^(gracias|listo|ya|nada|eso es todo|ok|dale|chevere)$/.test(q)) return '__calla';
@@ -1864,6 +1877,8 @@ const Nodi = {
     if (/^(agrega|agregame|anade|pon|ponme|mete|anota|quita|saca|elimina|cuanto va|vuelto|me pago|cuanto le doy)\b/.test(q)) return q;
     if (/\b(dolar|tasa|bcv)\b/.test(q) && q.split(' ').length <= 5) return q;
     if (!this.buscar(q).length) return null;
+    // sin palabra de pregunta, solo frases cortas tipo «¿y el arroz?» (lo demás suele ser conversación)
+    if (!/\b(cuesta|cuestan|vale|valen|precio|sale|salen|hay|queda|quedan|cuantos|cuantas|tenemos|son)\b/.test(q) && q.replace(/\b(el|la|los|las|un|una|de|del)\b/g, ' ').trim().split(/\s+/).length > 3) return null;
     // «¿y el arroz?» → misma clase de pregunta que la anterior
     const tieneIntento = /\b(cuesta|cuestan|vale|valen|precio|sale|salen|hay|queda|quedan|cuantos|cuantas|tenemos|son)\b/.test(q);
     if (!tieneIntento && this.ultIntento === 'stock') return 'cuantos quedan de ' + q;
@@ -2045,6 +2060,8 @@ const Nodi = {
     if (/^(hola|buenas|buenos dias|buenas tardes|buenas noches|epa|que tal|como estas)\b/.test(t) && t.split(' ').length <= 4)
       return out(A(['¡Hola! Aquí estoy, ¿en qué te ayudo?', '¡Epa! Dime, ¿qué necesitas?', '¡Buenas! Lista para ayudarte.']), ''), true;
     if (/^(gracias|muchas gracias|chevere|perfecto|listo|ok|dale)\b/.test(t) && t.split(' ').length <= 3) return out(A(['¡De nada! Para eso estoy.', '¡A la orden!', 'Con gusto.']), ''), true;
+    if (/\b(solo con (mi|tu) nombre|solo cuando (te llame|diga nodi)|no respondas sola)\b/.test(t)) { localStorage.setItem('lagata_nodi_libre', '0'); return out('Listo, solo respondo cuando me digan Nodi.', ''), true; }
+    if (/\b(responde (sola|sin (mi|tu) nombre|siempre)|sin decir nodi)\b/.test(t)) { localStorage.setItem('lagata_nodi_libre', '1'); return out('Listo, respondo las preguntas de precio aunque no me llamen.', ''), true; }
     if (/\b(repite|repitelo|otra vez|que dijiste)\b/.test(t)) return out(this.ultimo || 'Todavía no he dicho nada.', ''), true;
     if (/\b(duermete|apagate|deja de escuchar|desactivate|vete a dormir)\b/.test(t)) { out('Está bien, me apago. Toca el micrófono de arriba para despertarme.', ''); setTimeout(() => this.activarSiempre(false, true), 3500); return true; }
     if (/\b(que hora es|la hora)\b/.test(t)) { const d = new Date(), h = d.getHours(), m = d.getMinutes(), h12 = h % 12 || 12; const parte = h < 6 ? 'de la madrugada' : h < 12 ? 'de la mañana' : h < 19 ? 'de la tarde' : 'de la noche'; return out(`${h12 === 1 ? 'Es la una' : 'Son las ' + h12}${m ? ' y ' + m : ' en punto'} ${parte}.`, ''), true; }
